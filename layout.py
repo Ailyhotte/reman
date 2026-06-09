@@ -6,7 +6,7 @@ from nicegui import app, ui
 @contextmanager
 def base_layout(title: str = "ReMa"):
     # 1. Configuration de la page (Titre de l'onglet, menu, etc.)
-    ui.query('head').header(f'<title>{title}</title>')
+    #ui.query('head').header(f'<title>{title}</title>')
 
     # 2. Le Header (Barre du haut)
     with ui.header().classes('bg-primary text-white row items-center justify-between p-4'):

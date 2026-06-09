@@ -5,10 +5,10 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse
 
 from pages.login import login_page
-# from pages.search import search_page
+from pages.search import search_page
 
 login_page()
-# search_page()
+search_page()
 
 unrestricted_page_routes = {"/favicon.ico", "/login"}
 
