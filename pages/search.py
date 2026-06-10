@@ -1,4 +1,6 @@
 # search.py
+from time import sleep
+
 from layout import base_layout
 import httpx
 from nicegui import app, ui
@@ -7,6 +9,9 @@ TMDB_API_KEY = "c9d6bde1ee2774413d1779d0b9fc9ed1"
 RADARR_URL = "https://radarr.legrobato.site"
 RADARR_API_KEY = "3cc425e6e967491ea51e99d7fddfaf55"
 ROOT_FOLDER_MOVIES = "/data/media/movies"
+SONARR_URL = "https://sonarr.legrobato.site"
+SONARR_API_KEY = "8f6496b40e464dacb9ff9b210a7231ce"
+ROOT_FOLDER_SHOWS = "/data/media/tv_shows"
 
 
 async def fetch_tmdb_results(query: str) -> list:
@@ -40,6 +45,26 @@ async def fetch_tmdb_results(query: str) -> list:
             return []
 
 
+async def fetch_tmdb_details(media_type: str, media_id: int) -> dict:
+    url = f"https://api.themoviedb.org/3/{media_type}/{media_id}"
+    params = {
+        "api_key": TMDB_API_KEY,
+        "language": "fr-FR",
+    }
+
+    async with httpx.AsyncClient() as client:
+        try:
+            response = await client.get(url, params=params, timeout=5.0)
+            if response.status_code == 200:
+                return response.json()
+            else:
+                print(f"TMDB Error: {response.status_code}")
+                return {}
+        except httpx.RequestError as exc:
+            print(f"TMDB Network Error: {exc}")
+            return {}
+
+
 def search_page() -> None:
     @ui.page("/")
     async def search() -> None:
@@ -47,22 +72,53 @@ def search_page() -> None:
             app.storage.user["search_results"] = []
 
         async def handle_search() -> None:
-            search_query = search_bar.value.strip()
+            search_query = (search_bar.value or "").strip()
             if not search_query:
-                ui.notify("Veuillez entrer un titre à rechercher", color="negative")
+                ui.notify("Veuillez entrer un titre à rechercher",
+                          color="negative")
                 return
             app.storage.user["search_results"] = await fetch_tmdb_results(search_query)
             display_results.refresh()
             return
 
-        async def check_availability(tmdb_id: int) -> None:
+        async def handle_check_click(tmdb_id: int, request_btn: ui.button, media_type: str) -> None:
+            if media_type == "movie":
+                print("Checking availability for movie with tmdb_id:", tmdb_id)
+                availability_status = await check_availability_movie(tmdb_id)
+            else:
+                print("Checking availability for show with tmdb_id:", tmdb_id)
+                availability_status = await check_availability_show(tmdb_id, seasons=[])
+            media = "Film" if media_type == "movie" else "Série"
+            match availability_status:
+                case -1:
+                    ui.notify(
+                        "Erreur lors de la vérification de la disponibilité",
+                        color="negative",
+                    )
+                case 0:
+                    ui.notify(f"{media} déjà disponible", color="positive")
+                case 1:
+                    ui.notify(f"{media} déjà en attente", color="warning")
+                case 2:
+                    ui.notify(f"{media} disponible au téléchargement",
+                              color="positive")
+                    request_btn.enable()
+                case 3:
+                    ui.notify(f"{media} indisponible au téléchargement",
+                              color="warning")
+            return
+
+        ###################
+        # MOVIES / RADARR #
+        ###################
+        async def check_availability_movie(tmdb_id: int) -> int:
             # -1 : error
             # 0 : already downloaded / in jellyfin
             # 1 : not downloaded but already monitored in radarr
             # 2 : not downloaded and available for downloading
             # 3 : not downloaded and not available for downloading
-            print("checking availability for tmdb_id:", tmdb_id)
-            headers = {"X-Api-Key": RADARR_API_KEY, "Content-Type": "application/json"}
+            headers = {"X-Api-Key": RADARR_API_KEY,
+                       "Content-Type": "application/json"}
 
             async with httpx.AsyncClient() as client:
                 try:
@@ -78,7 +134,7 @@ def search_page() -> None:
                         return -1
 
                     # movie found in radarr
-                    print("Movie found in radarr lookup:", response.json())
+                    print("Movie found in radarr lookup")
                     movies = response.json()
                     if not movies:
                         return -1
@@ -141,6 +197,7 @@ def search_page() -> None:
                             for rel in releases:
                                 if rel.get("approved", False):
                                     valid_release_found = True
+                                    print("Release found for movie n°", tmdb_id)
                                     break
 
                         # remove the movie from radarr
@@ -162,33 +219,15 @@ def search_page() -> None:
                     return -1
             return
 
-        async def handle_check_click(tmdb_id: int, request_btn: ui.button) -> None:
-            availability_status = await check_availability(tmdb_id)
-            match availability_status:
-                case -1:
-                    ui.notify(
-                        "Erreur lors de la vérification de la disponibilité",
-                        color="negative",
-                    )
-                case 0:
-                    ui.notify("Film déjà disponible", color="positive")
-                case 1:
-                    ui.notify("Film déjà en attente", color="warning")
-                case 2:
-                    ui.notify("Film disponible au téléchargement", color="positive")
-                    request_btn.enable()
-                case 3:
-                    ui.notify("Film indisponible au téléchargement", color="warning")
-            return
-
-        async def handle_request_click(tmdb_id: int, request_btn: ui.button) -> None:
+        async def handle_request_click_movie(tmdb_id: int, request_btn: ui.button) -> None:
             request_btn.disable()
             ui.notify(
                 "Lancement du téléchargement...",
                 color="primary",
                 icon="hourglass_empty",
             )
-            headers = {"X-Api-Key": RADARR_API_KEY, "Content-Type": "application/json"}
+            headers = {"X-Api-Key": RADARR_API_KEY,
+                       "Content-Type": "application/json"}
 
             async with httpx.AsyncClient() as client:
                 try:
@@ -200,7 +239,8 @@ def search_page() -> None:
                         timeout=5.0,
                     )
                     if res.status_code != 200 or not res.json():
-                        ui.notify("Erreur lors du téléchargement", color="negative")
+                        ui.notify("Erreur lors du téléchargement",
+                                  color="negative")
                         return
 
                     movie_data = res.json()[0]
@@ -229,7 +269,8 @@ def search_page() -> None:
                         await client.post(
                             f"{RADARR_URL}/api/v3/command",
                             headers=headers,
-                            json={"name": "MoviesSearch", "movieIds": [movie_id]},
+                            json={"name": "MoviesSearch",
+                                  "movieIds": [movie_id]},
                             timeout=3.0,
                         )
                     else:
@@ -247,6 +288,236 @@ def search_page() -> None:
                         color="negative",
                     )
             return
+
+        ###################
+        # SHOWS / SONARR  #
+        ###################
+
+        async def check_availability_show(tmdb_id: int, seasons: list[int]) -> int:
+            # -1 : error
+            # 0 : already downloaded / in jellyfin
+            # 1 : not downloaded but already monitored in radarr
+            # 2 : not downloaded and available for downloading
+            # 3 : not downloaded and not available for downloading
+            headers = {"X-Api-Key": SONARR_API_KEY,
+                       "Content-Type": "application/json"}
+
+            async with httpx.AsyncClient() as client:
+                try:
+                    lookup_url = f"{SONARR_URL}/api/v3/series/lookup"
+                    response = await client.get(
+                        lookup_url,
+                        headers=headers,
+                        params={"term": f"tmdb:{tmdb_id}"},
+                        timeout=5.0,
+                    )
+
+                    if response.status_code != 200:
+                        return -1
+
+                    # show found in sonarr
+                    shows = response.json()
+                    print('################')
+                    print(shows)
+                    print('################')
+                    return -1
+                    if not shows:
+                        return -1
+
+                    show_data = shows[0]
+                    title = show_data.get("title", "Le show")
+                    title += "placeholder"
+
+                    # show monitored in sonarr
+                    if "id" in show_data:
+                        show_file = show_data.get("showFile", None)
+                        # show downloaded
+                        if show_file:
+                            return 0
+                        # monitored but not downloaded
+                        else:
+                            return 1
+
+                    # show not monitored in sonarr
+                    # add the show to sonarr, ask for releases, then remove the show to avoid polluting the sonarr library
+                    else:
+                        quality_profile_id = 1
+                        root_folder = ROOT_FOLDER_SHOWS
+
+                        payload = {
+                            "title": show_data.get("title"),
+                            "tmdbId": show_data.get("tmdbId"),
+                            "titleslug": show_data.get("titleSlug"),
+                            "images": show_data.get("images"),
+                            "year": show_data.get("year"),
+                            "rootFolderPath": root_folder,
+                            "qualityProfileId": quality_profile_id,
+                            "monitored": False,
+                        }
+
+                        print("demande indexers")
+                        add_res = await client.post(
+                            f"{SONARR_URL}/api/v3/series",
+                            headers=headers,
+                            json=payload,
+                            timeout=5.0,
+                        )
+                        if add_res.status_code not in [200, 201]:
+                            return -1
+
+                        added_show = add_res.json()
+                        sonarr_show_id = added_show["id"]
+
+                        release_url = f"{SONARR_URL}/api/v3/release"
+                        release_res = await client.get(
+                            release_url,
+                            headers=headers,
+                            params={"seriesId": sonarr_show_id},
+                            timeout=15.0,
+                        )
+
+                        valid_release_found = False
+                        if release_res.status_code == 200:
+                            releases = release_res.json()
+                            for rel in releases:
+                                if rel.get("approved", False):
+                                    valid_release_found = True
+                                    print("Release found for show n°", tmdb_id)
+                                    break
+
+                        # remove the show from sonarr
+                        delete_url = f"{SONARR_URL}/api/v3/series/{sonarr_show_id}"
+                        await client.delete(
+                            delete_url,
+                            headers=headers,
+                            params={"deleteFiles": True},
+                            timeout=5.0,
+                        )
+                        # not downloaded and available for downloading
+                        if valid_release_found:
+                            return 2
+                        # not downloaded and not available for downloading
+                        else:
+                            return 3
+
+                except httpx.RequestError:
+                    return -1
+            return
+
+        def handle_request_click_show(tmdb_id: int, request_btn: ui.button) -> None:
+            request_btn.disable()
+            ui.notify(
+                "Lancement du téléchargement...",
+                color="primary",
+                icon="hourglass_empty",
+            )
+            return
+
+        ###################
+        # MOVIES / RADARR #
+        ###################
+        async def update_dialog_movie(tmdb_id: int, request_btn: ui.button) -> None:
+            print("Checking availability for movie with tmdb_id:", tmdb_id)
+            availability_status = await check_availability_movie(tmdb_id)
+            match availability_status:
+                case -1:
+                    request_btn.set_text(
+                        "Indisponible")
+                    request_btn.set_background_color("red")
+                    request_btn.set_icon("error")
+                    request_btn.disable()
+                    return
+                case 0:
+                    request_btn.set_text("Déjà disponible")
+                    request_btn.set_background_color("green")
+                    request_btn.set_icon("check")
+                    request_btn.disable()
+                    return
+                case 1:
+                    request_btn.set_text("Déjà en attente")
+                    request_btn.set_background_color("orange")
+                    request_btn.set_icon("hourglass_empty")
+                    request_btn.disable()
+                    return
+                case 2:
+                    request_btn.set_text("Télécharger")
+                    request_btn.set_background_color("blue")
+                    request_btn.set_icon("cloud_download")
+                    request_btn.enable()
+                case 3:
+                    request_btn.set_text("Indisponible")
+                    request_btn.set_background_color("red")
+                    request_btn.set_icon("error")
+                    request_btn.disable()
+            return
+
+        async def open_dialog_movie(tmdb_id: int, media_type: str) -> None:
+            details = await fetch_tmdb_details(media_type, tmdb_id)
+            title = (details.get("title") if media_type ==
+                     "movie" else details.get("name")) or "Détails de la série"
+            with ui.dialog() as dialog, ui.card():
+                ui.label(title).classes(
+                    "text-xl font-bold")
+                request_btn = (
+                    ui.button("Vérification de la disponibilité...",
+                              icon="hourglass_empty")
+                    .props("size=md")
+                    .classes("bg-primary text-white font-semibold px-4")
+                )
+                request_btn.disable()
+
+            dialog.on("show", lambda _, mi=tmdb_id,
+                      r=request_btn: update_dialog_movie(mi, r))
+            dialog.open()
+
+        ###################
+        # SHOWS / SONARR  #
+        ###################
+        async def update_dialog_show(tmdb_id: int, season_count: int, request_btn: ui.button) -> None:
+            if media_type == "movie":
+                print("Checking availability for movie with tmdb_id:", tmdb_id)
+                availability_status = await check_availability_movie(tmdb_id)
+            else:
+                print("Checking availability for show with tmdb_id:", tmdb_id)
+                availability_status = await check_availability_show(tmdb_id, seasons=[])
+            match availability_status:
+                case -1:
+                    request_btn.set_text(
+                        "Indisponible")
+                    return
+                case 0:
+                    request_btn.set_text("Déjà disponible")
+                    return
+                case 1:
+                    request_btn.set_text("Déjà en attente")
+                    return
+                case 2:
+                    request_btn.set_text("Télécharger")
+                    request_btn.enable()
+                case 3:
+                    request_btn.set_text("Indisponible")
+                    request_btn.set_background_color("red")
+            return
+
+        async def open_dialog_show(tmdb_id: int, media_type: str, season_count: int) -> None:
+            details = await fetch_tmdb_details(media_type, tmdb_id)
+            title = (details.get("title") if media_type ==
+                     "movie" else details.get("name")) or "Détails de la série"
+            with ui.dialog() as dialog, ui.card():
+                label = ui.label("Vérification de la disponibilité...").classes(
+                    "text-xl font-bold")
+                ui.label(title)
+                request_btn = (
+                    ui.button("Vérification de la disponibilité...",
+                              icon="hourglass_empty")
+                    .props("size=md")
+                    .classes("bg-primary text-white font-semibold px-4")
+                )
+                request_btn.disable()
+
+            dialog.on("show", lambda _, mi=tmdb_id, r=request_btn, sc=season_count:
+                      update_dialog_show(mi, sc, r))
+            dialog.open()
 
         @ui.refreshable
         async def display_results() -> None:
@@ -267,6 +538,8 @@ def search_page() -> None:
                     elif media_type == "tv":
                         display_title = item.get("name")
                         release_date = item.get("first_air_date", "Inconnue")
+                        details = await fetch_tmdb_details(media_type, media_id)
+                        season_count = details.get("number_of_seasons", 0)
                         badge_label, badge_color = "SÉRIE", "bg-purple-500"
                     else:
                         continue
@@ -310,7 +583,8 @@ def search_page() -> None:
                                 )
                                 # overview
                                 ui.label(
-                                    item.get("overview", "Pas de résumé disponible.")
+                                    item.get(
+                                        "overview", "Pas de résumé disponible.")
                                 ).classes("text-sm text-gray-600 line-clamp-2")
 
                         # column for the buttons
@@ -318,37 +592,84 @@ def search_page() -> None:
                             "justify-center items-center flex-shrink-0 pl-4 gap-2"
                         ):
 
-                            # check availability button
-                            check_button = (
+                            # open details dialog button
+                            if media_type == "tv":
                                 ui.button(
-                                    "Check availability",
-                                    icon="search",
+                                    "Détails",
+                                    icon="info",
+                                ).props("size=md").classes(
+                                    "bg-gray-500 text-white font-semibold px-4"
+                                ).on(
+                                    "click",
+                                    lambda e, mi=media_id, mt=media_type, sc=season_count: open_dialog_show(
+                                        mi, mt, sc
+                                    ),
                                 )
-                                .props("size=md")
-                                .classes("bg-primary text-white font-semibold px-4")
-                            )
+                            elif media_type == "movie":
+                                ui.button(
+                                    "Détails",
+                                    icon="info",
+                                ).props("size=md").classes(
+                                    "bg-gray-500 text-white font-semibold px-4"
+                                ).on(
+                                    "click",
+                                    lambda e, mi=media_id, mt=media_type: open_dialog_movie(
+                                        mi, mt
+                                    ),
+                                )
 
-                            # request button, disabled by default
-                            request_btn = (
-                                ui.button("Request", icon="cloud_download")
-                                .props("size=md")
-                                .classes("bg-primary text-white font-semibold px-4")
-                            )
+                            # # check availability button
+                            # check_btn = (
+                            #     ui.button(
+                            #         "Check availability",
+                            #         icon="search",
+                            #     )
+                            #     .props("size=md")
+                            #     .classes("bg-primary text-white font-semibold px-4")
+                            # )
 
-                            check_button.on(
-                                "click",
-                                lambda mi=media_id, rb=request_btn: handle_check_click(
-                                    mi, rb
-                                ),
-                            )
-                            request_btn.disable()
-                            request_btn.on(
-                                "click",
-                                lambda mi=media_id, rb=request_btn: handle_request_click(
-                                    mi, rb
-                                ),
-                            )
+                            # # request button, disabled by default
+                            # request_btn = (
+                            #     ui.button("Request", icon="cloud_download")
+                            #     .props("size=md")
+                            #     .classes("bg-primary text-white font-semibold px-4")
+                            # )
 
+                            # # if tv_show, dropdown select for seasons
+                            # if media_type == "tv":
+                            #     seasons = [
+                            #         f"S{i+1}" for i in range(season_count)]
+                            #     ui.select(seasons, multiple=True, label='Sélectionner les saisons', clearable=True) \
+                            #         .classes('w-64').props('use-chips')
+
+                            #     check_btn.on(
+                            #         "click",
+                            #         lambda e, mi=media_id, r=request_btn, mt=media_type: handle_check_click(
+                            #             mi, r, mt
+                            #         ),
+                            #     )
+                            #     request_btn.disable()
+                            #     request_btn.on(
+                            #         "click",
+                            #         lambda e, mi=media_id, r=request_btn: handle_request_click_show(
+                            #             mi, r
+                            #         ),
+                            #     )
+
+                            # elif media_type == "movie":
+                            #     check_btn.on(
+                            #         "click",
+                            #         lambda e, mi=media_id, r=request_btn, mt=media_type: handle_check_click(
+                            #             mi, r, mt
+                            #         ),
+                            #     )
+                            #     request_btn.disable()
+                            #     request_btn.on(
+                            #         "click",
+                            #         lambda e, mi=media_id, r=request_btn: handle_request_click_movie(
+                            #             mi, r
+                            #         ),
+                            #     )
                 return
 
         with base_layout(title="ReMan - Recherche"):
