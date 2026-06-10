@@ -416,6 +416,74 @@ def search_page() -> None:
         ###################
         # MOVIES / RADARR #
         ###################
+        async def download_movie(tmdb_id: int) -> None:
+            ui.notify(
+                "Lancement du téléchargement...",
+                color="primary",
+                icon="hourglass_empty",
+            )
+            headers = {"X-Api-Key": RADARR_API_KEY,
+                       "Content-Type": "application/json"}
+
+            async with httpx.AsyncClient() as client:
+                try:
+                    lookup_url = f"{RADARR_URL}/api/v3/movie/lookup"
+                    res = await client.get(
+                        lookup_url,
+                        headers=headers,
+                        params={"term": f"tmdb:{tmdb_id}"},
+                        timeout=5.0,
+                    )
+                    if res.status_code != 200 or not res.json():
+                        ui.notify("Erreur lors du téléchargement",
+                                  color="negative")
+                        return
+
+                    movie_data = res.json()[0]
+
+                    payload = {
+                        "title": movie_data.get("title"),
+                        "tmdbId": movie_data.get("tmdbId"),
+                        "titleslug": movie_data.get("titleSlug"),
+                        "images": movie_data.get("images"),
+                        "year": movie_data.get("year"),
+                        "rootFolderPath": ROOT_FOLDER_MOVIES,
+                        "qualityProfileId": 1,
+                        "monitored": True,
+                        "addOptions": {"searchForMovie": True},
+                    }
+
+                    if "id" in movie_data:
+                        movie_data["monitored"] = True
+                        movie_id = movie_data["id"]
+                        await client.put(
+                            f"{RADARR_URL}/api/v3/movie",
+                            headers=headers,
+                            json=movie_data,
+                            timeout=5.0,
+                        )
+                        await client.post(
+                            f"{RADARR_URL}/api/v3/command",
+                            headers=headers,
+                            json={"name": "MoviesSearch",
+                                  "movieIds": [movie_id]},
+                            timeout=3.0,
+                        )
+                    else:
+                        await client.post(
+                            f"{RADARR_URL}/api/v3/movie",
+                            headers=headers,
+                            json=payload,
+                            timeout=5.0,
+                        )
+
+                except Exception:
+                    ui.notify(
+                        "Erreur lors de la finalisation du téléchargement.",
+                        color="negative",
+                    )
+            return
+
         async def update_dialog_movie(tmdb_id: int, request_btn: ui.button) -> None:
             print("Checking availability for movie with tmdb_id:", tmdb_id)
             availability_status = await check_availability_movie(tmdb_id)
@@ -460,11 +528,13 @@ def search_page() -> None:
                     "text-xl font-bold")
                 request_btn = (
                     ui.button("Vérification de la disponibilité...",
-                              icon="hourglass_empty")
+                              icon="hourglass_empty", on_click=lambda e, mi=tmdb_id: download_movie(mi))
                     .props("size=md")
                     .classes("bg-primary text-white font-semibold px-4")
                 )
                 request_btn.disable()
+                ui.button("Fermer", on_click=dialog.close).props(
+                    "size=md").classes("bg-gray-500 text-white font-semibold px-4")
 
             dialog.on("show", lambda _, mi=tmdb_id,
                       r=request_btn: update_dialog_movie(mi, r))
@@ -474,12 +544,8 @@ def search_page() -> None:
         # SHOWS / SONARR  #
         ###################
         async def update_dialog_show(tmdb_id: int, season_count: int, request_btn: ui.button) -> None:
-            if media_type == "movie":
-                print("Checking availability for movie with tmdb_id:", tmdb_id)
-                availability_status = await check_availability_movie(tmdb_id)
-            else:
-                print("Checking availability for show with tmdb_id:", tmdb_id)
-                availability_status = await check_availability_show(tmdb_id, seasons=[])
+            print("Checking availability for show with tmdb_id:", tmdb_id)
+            availability_status = await check_availability_show(tmdb_id, seasons=[])
             match availability_status:
                 case -1:
                     request_btn.set_text(
@@ -504,8 +570,6 @@ def search_page() -> None:
             title = (details.get("title") if media_type ==
                      "movie" else details.get("name")) or "Détails de la série"
             with ui.dialog() as dialog, ui.card():
-                label = ui.label("Vérification de la disponibilité...").classes(
-                    "text-xl font-bold")
                 ui.label(title)
                 request_btn = (
                     ui.button("Vérification de la disponibilité...",
@@ -514,7 +578,8 @@ def search_page() -> None:
                     .classes("bg-primary text-white font-semibold px-4")
                 )
                 request_btn.disable()
-
+                ui.button("Fermer", on_click=dialog.close).props(
+                    "size=md").classes("bg-gray-500 text-white font-semibold px-4")
             dialog.on("show", lambda _, mi=tmdb_id, r=request_btn, sc=season_count:
                       update_dialog_show(mi, sc, r))
             dialog.open()
