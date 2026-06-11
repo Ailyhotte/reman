@@ -347,10 +347,6 @@ def search_page() -> None:
 
                     # show found in sonarr
                     shows = response.json()
-                    print('################')
-                    print(shows)
-                    print('################')
-                    return -1
                     if not shows:
                         return -1
 
@@ -465,24 +461,60 @@ def search_page() -> None:
                     request_btn.set_background_color("red")
             return
 
+        async def get_managed_seasons(tmdb_id: int) -> list[int]:
+            headers = {"X-Api-Key": SONARR_API_KEY,
+                       "Content-Type": "application/json"}
+
+            async with httpx.AsyncClient() as client:
+                try:
+                    lookup_url = f"{SONARR_URL}/api/v3/series/lookup"
+                    response = await client.get(
+                        lookup_url,
+                        headers=headers,
+                        params={"term": f"tmdb:{tmdb_id}"},
+                        timeout=5.0,
+                    )
+
+                    if response.status_code != 200:
+                        return -1
+                    
+                    data = response.json()[0]
+                    managed_seasons = []
+                    for season in data.get("seasons", []):
+                        if season.get("monitored"):
+                            managed_seasons.append(season.get("seasonNumber"))
+                    return managed_seasons
+                except httpx.RequestError:
+                    return -1
+
         async def open_dialog_show(tmdb_id: int, media_type: str, season_count: int) -> None:
             details = await fetch_tmdb_details(media_type, tmdb_id)
             title = (details.get("title") if media_type ==
                      "movie" else details.get("name")) or "Détails de la série"
             selected_seasons = {i: False for i in range(1, season_count + 1)}
             season_switches: dict[int, ui.switch] = {}
+            managed_seasons = await get_managed_seasons(tmdb_id) # placeholder
 
-            def toggle_all_seasons(value: bool) -> None:
+
+            def toggle_all_seasons(value: bool, managed_seasons: list[int]) -> None:
                 for season_number, season_switch in season_switches.items():
+                    if season_number in managed_seasons:
+                        continue
                     selected_seasons[season_number] = value
                     season_switch.set_value(value)
 
+            def disable_managed_seasons(managed_seasons: list[int], season_switches: dict[int, ui.switch]) -> None:
+                for season_number in managed_seasons:
+                    season_switches[season_number].set_value(True)
+                    season_switches[season_number].disable()
+                return
+            
             with ui.dialog() as dialog, ui.card():
                 ui.label(title)
                 ui.switch(
                     "Tout sélectionner",
                     value=False,
-                    on_change=lambda e: toggle_all_seasons(bool(e.value)),
+                    on_change=lambda e: toggle_all_seasons(bool(e.value), managed_seasons),
                 ).props("size=md")
                 for i in range(season_count):
                     season_number = i + 1
@@ -493,7 +525,7 @@ def search_page() -> None:
                             i, bool(e.value)
                         ),
                     ).props("size=md")
-
+                disable_managed_seasons(managed_seasons=managed_seasons, season_switches=season_switches)
                 ui.button("print", on_click=lambda: print(selected_seasons))
                 request_btn = (
                     ui.button("Vérification de la disponibilité...",
