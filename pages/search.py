@@ -12,6 +12,14 @@ SONARR_URL = "https://sonarr.legrobato.site"
 SONARR_API_KEY = "8f6496b40e464dacb9ff9b210a7231ce"
 ROOT_FOLDER_SHOWS = "/data/media/tv_shows"
 
+RADARR_HEADERS = {"X-Api-Key": RADARR_API_KEY,
+                  "Content-Type": "application/json"}
+
+SONARR_HEADERS = {
+    "X-Api-Key": SONARR_API_KEY,
+    "Content-Type": "application/json"
+}
+
 
 async def fetch_tmdb_results(query: str) -> list:
     url = "https://api.themoviedb.org/3/search/multi"
@@ -90,15 +98,13 @@ def search_page() -> None:
             # 1 : not downloaded but already monitored in radarr
             # 2 : not downloaded and available for downloading
             # 3 : not downloaded and not available for downloading
-            headers = {"X-Api-Key": RADARR_API_KEY,
-                       "Content-Type": "application/json"}
 
             async with httpx.AsyncClient() as client:
                 try:
                     lookup_url = f"{RADARR_URL}/api/v3/movie/lookup"
                     response = await client.get(
                         lookup_url,
-                        headers=headers,
+                        headers=RADARR_HEADERS,
                         params={"term": f"tmdb:{tmdb_id}"},
                         timeout=5.0,
                     )
@@ -146,7 +152,7 @@ def search_page() -> None:
                         print("demande indexers for movie n°", tmdb_id)
                         add_res = await client.post(
                             f"{RADARR_URL}/api/v3/movie",
-                            headers=headers,
+                            headers=RADARR_HEADERS,
                             json=payload,
                             timeout=5.0,
                         )
@@ -159,7 +165,7 @@ def search_page() -> None:
                         release_url = f"{RADARR_URL}/api/v3/release"
                         release_res = await client.get(
                             release_url,
-                            headers=headers,
+                            headers=RADARR_HEADERS,
                             params={"movieId": radarr_movie_id},
                             timeout=15.0,
                         )
@@ -177,7 +183,7 @@ def search_page() -> None:
                         delete_url = f"{RADARR_URL}/api/v3/movie/{radarr_movie_id}"
                         await client.delete(
                             delete_url,
-                            headers=headers,
+                            headers=RADARR_HEADERS,
                             params={"deleteFiles": True},
                             timeout=5.0,
                         )
@@ -199,15 +205,13 @@ def search_page() -> None:
                 color="primary",
                 icon="hourglass_empty",
             )
-            headers = {"X-Api-Key": RADARR_API_KEY,
-                       "Content-Type": "application/json"}
 
             async with httpx.AsyncClient() as client:
                 try:
                     lookup_url = f"{RADARR_URL}/api/v3/movie/lookup"
                     res = await client.get(
                         lookup_url,
-                        headers=headers,
+                        headers=RADARR_HEADERS,
                         params={"term": f"tmdb:{tmdb_id}"},
                         timeout=5.0,
                     )
@@ -235,13 +239,13 @@ def search_page() -> None:
                         movie_id = movie_data["id"]
                         await client.put(
                             f"{RADARR_URL}/api/v3/movie",
-                            headers=headers,
+                            headers=RADARR_HEADERS,
                             json=movie_data,
                             timeout=5.0,
                         )
                         await client.post(
                             f"{RADARR_URL}/api/v3/command",
-                            headers=headers,
+                            headers=RADARR_HEADERS,
                             json={"name": "MoviesSearch",
                                   "movieIds": [movie_id]},
                             timeout=3.0,
@@ -249,7 +253,7 @@ def search_page() -> None:
                     else:
                         await client.post(
                             f"{RADARR_URL}/api/v3/movie",
-                            headers=headers,
+                            headers=RADARR_HEADERS,
                             json=payload,
                             timeout=5.0,
                         )
@@ -322,60 +326,106 @@ def search_page() -> None:
         ###################
 
         async def get_sonarr_data(tmdb_id: int) -> dict | None:
-            """
-            Vérifie si la série existe localement et récupère ses données fraîches.
-            Retourne le dictionnaire complet de la série (avec ses stats) ou None.
-            """
-            headers = {
-                "X-Api-Key": SONARR_API_KEY,
-                "Content-Type": "application/json"
-            }
-
             async with httpx.AsyncClient() as client:
                 try:
-                    # 1. On cherche d'abord la série via l'endpoint lookup
                     lookup_url = f"{SONARR_URL}/api/v3/series/lookup"
                     response = await client.get(
                         lookup_url,
-                        headers=headers,
+                        headers=SONARR_HEADERS,
                         params={"term": f"tmdb:{tmdb_id}"},
                         timeout=5.0
                     )
 
                     if response.status_code != 200 or not response.json():
+                        print(
+                            f"Sonarr lookup failed for TMDB ID {tmdb_id} with status code {response.status_code}")
                         return None
 
                     show_data = response.json()[0]
+                    if not show_data:
+                        print(
+                            f"Sonarr lookup returned empty for TMDB ID {tmdb_id}")
+                        return None
 
-                    # 2. Si la série possède un 'id', elle est présente dans notre instance
                     if "id" in show_data:
                         sonarr_id = show_data["id"]
-
-                        # On force la récupération des données de la base locale pour avoir les vraies stats
                         local_url = f"{SONARR_URL}/api/v3/series/{sonarr_id}"
-                        local_res = await client.get(local_url, headers=headers, timeout=5.0)
+                        local_res = await client.get(local_url, headers=SONARR_HEADERS, timeout=5.0)
 
                         if local_res.status_code == 200:
+                            print(
+                                f"Sonarr local data found for TMDB ID {tmdb_id} (Sonarr ID: {sonarr_id})")
                             return local_res.json()
 
-                        return show_data  # Filet de sécurité si l'appel local échoue
+                        print(
+                            f"Sonarr local data not found for TMDB ID {tmdb_id} (Sonarr ID: {sonarr_id}), using lookup data")
+                        return show_data
 
-                    # Pas d'id = la série n'est pas ajoutée chez nous
-                    return None
+                    return show_data
 
                 except httpx.RequestError:
+                    print(
+                        f"Sonarr Network Error during lookup for TMDB ID {tmdb_id}")
                     return None
 
-        def check_season_status(sonarr_data: dict | None, season_number: int) -> str:
-            """Détermine purement en local le statut d'une saison."""
-            if not sonarr_data:
-                return "NOT_MONITORED"  # Pas dans Sonarr = Pas monitoré
+        async def add_show_sonarr(show_data: dict, qualityProfileId: int) -> int:
+            async with httpx.AsyncClient() as client:
+                payload = {
+                    "title": show_data.get("title"),
+                    "TvdbId": show_data.get("tvdbId"),
+                    "tmdbId": show_data.get("tmdbId"),
+                    "titleslug": show_data.get("titleSlug"),
+                    "images": show_data.get("images"),
+                    "year": show_data.get("year"),
+                    "rootFolderPath": ROOT_FOLDER_SHOWS,
+                    "qualityProfileId": qualityProfileId,
+                    "monitored": False,
+                }
 
-            seasons_info = sonarr_data.get("seasons", [])
+                add_res = await client.post(
+                    f"{SONARR_URL}/api/v3/series",
+                    headers=SONARR_HEADERS,
+                    json=payload,
+                    timeout=5.0
+                )
+
+                if add_res.status_code not in [200, 201]:
+                    print(
+                        f"Failed to add show to Sonarr: {add_res.status_code} - {add_res.text}")
+                    return -1
+
+                sonarr_show_id = add_res.json()["id"]
+                print(f"Show added to Sonarr with ID: {sonarr_show_id}")
+                return sonarr_show_id
+
+        async def remove_show_sonarr(sonarr_show_id: int) -> None:
+            async with httpx.AsyncClient() as client:
+                try:
+                    delete_url = f"{SONARR_URL}/api/v3/series/{sonarr_show_id}"
+                    await client.delete(
+                        delete_url,
+                        headers=SONARR_HEADERS,
+                        params={"deleteFiles": True},
+                        timeout=5.0
+                    )
+                    print(
+                        f"Cleaning up temporary show ID {sonarr_show_id}")
+                except httpx.RequestError:
+                    print(
+                        f"Failed to clean up temporary show ID {sonarr_show_id}")
+                return
+
+        def check_season_status(show_data: dict | None, season_number: int) -> str:
+            if show_data is None or show_data.get("id") is None:
+                print("No Sonarr data available to check season status.")
+                return "NOT_MONITORED"
+
+            seasons_info = show_data.get("seasons", [])
             sonarr_season = next((s for s in seasons_info if s.get(
                 "seasonNumber") == season_number), None)
 
             if not sonarr_season:
+                print(f"Season {season_number} not found in Sonarr data.")
                 return "NOT_MONITORED"
 
             stats = sonarr_season.get("statistics", {})
@@ -383,94 +433,47 @@ def search_page() -> None:
             file_count = stats.get("episodeFileCount", 0)
 
             if episode_count > 0 and file_count >= episode_count:
+                print(f"Season {season_number} is fully downloaded in Sonarr.")
                 return "DOWNLOADED"
 
             if sonarr_season.get("monitored", False):
+                print(
+                    f"Season {season_number} is monitored in Sonarr but not fully downloaded.")
                 return "MONITORED"
 
+            print(f"Season {season_number} is not monitored in Sonarr.")
             return "NOT_MONITORED"
 
         async def check_indexer_for_season(tmdb_id: int, season_number: int) -> bool:
-            """
-            Scanne les indexeurs pour une saison précise.
-            Si la série est absente : l'ajoute temporairement, la scanne, puis la supprime.
-            Si la série est présente : utilise l'ID existant pour scanner, sans rien supprimer.
-            """
-            headers = {
-                "X-Api-Key": SONARR_API_KEY,
-                "Content-Type": "application/json"
-            }
-
             async with httpx.AsyncClient() as client:
                 sonarr_show_id = None
-                is_temporary_show = False  # Permet de savoir si on doit supprimer à la fin
+                is_temporary_show = False
 
                 try:
-                    # 1. On vérifie si la série existe déjà (localement ou via lookup)
-                    lookup_url = f"{SONARR_URL}/api/v3/series/lookup"
-                    response = await client.get(
-                        lookup_url,
-                        headers=headers,
-                        params={"term": f"tmdb:{tmdb_id}"},
-                        timeout=5.0
-                    )
-
-                    if response.status_code != 200 or not response.json():
-                        print(
-                            f"season {season_number}: série introuvable dans le lookup Sonarr")
+                    show_data = await get_sonarr_data(tmdb_id)
+                    if not show_data:
                         return False
-
-                    show_data = response.json()[0]
                     tvdb_id = show_data.get("tvdbId", None)
                     if not tvdb_id or tvdb_id <= 0:
                         print(
-                            f"Erreur : Sonarr n'a pas trouvé d'ID TVDB correspondant pour le TMDB {tmdb_id}")
+                            f"Invalid TVDB ID for TMDB ID {tmdb_id}: {tvdb_id}")
                         return False
                     sonarr_show_id = show_data.get("id", None)
                     if sonarr_show_id:
                         is_temporary_show = False
                         print(
-                            f"season {season_number}: La série existe déjà (ID: {sonarr_show_id}). Utilisation de l'existant.")
+                            f"Using existing Sonarr show ID {sonarr_show_id} for TMDB ID {tmdb_id}")
                     else:
-
-                        # fonction add_show_to_sonarr()
                         is_temporary_show = True
-                        payload = {
-                            "title": show_data.get("title"),
-                            "TvdbId": show_data.get("tvdbId"),
-                            "tmdbId": show_data.get("tmdbId"),
-                            "titleslug": show_data.get("titleSlug"),
-                            "images": show_data.get("images"),
-                            "year": show_data.get("year"),
-                            "rootFolderPath": ROOT_FOLDER_SHOWS,
-                            "qualityProfileId": 7,
-                            "monitored": False,
-                        }
-
-                        add_res = await client.post(
-                            f"{SONARR_URL}/api/v3/series",
-                            headers=headers,
-                            json=payload,
-                            timeout=5.0
-                        )
-
-                        if add_res.status_code not in [200, 201]:
-                            print(
-                                f"season {season_number}: échec de l'ajout temporaire dans Sonarr")
-                            print(
-                                f"Response status: {add_res.status_code}, body: {add_res.text}")
+                        # à changer la valeur du qualityprofile
+                        sonarr_show_id = await add_show_sonarr(show_data, qualityProfileId=7)
+                        if sonarr_show_id == -1:
                             return False
 
-                        added_show = add_res.json()
-                        sonarr_show_id = added_show["id"]
-                        print(
-                            f"season {season_number}: Série absente, ajout temporaire réussi (ID: {sonarr_show_id}).")
-
-                    # 3. Interrogation des indexeurs pour cette série (Commune aux deux cas)
                     release_url = f"{SONARR_URL}/api/v3/release"
                     release_res = await client.get(
                         release_url,
-                        headers=headers,
+                        headers=SONARR_HEADERS,
                         params={"seriesId": sonarr_show_id,
                                 "seasonNumber": season_number},
                         timeout=30.0
@@ -481,40 +484,26 @@ def search_page() -> None:
                     if release_res.status_code == 200:
                         releases = release_res.json()
                         print(
-                            f"season {season_number}: {len(releases)} releases trouvées par Sonarr")
+                            f"season {season_number}: {len(releases)} releases found")
                         for rel in releases:
                             rel_season = rel.get("seasonNumber")
                             if rel_season == season_number and rel.get("approved", False):
                                 valid_release_found = True
+                                print(f"season {season_number}: Release found")
                                 break
 
                     return valid_release_found
 
                 except httpx.RequestError as e:
-                    print(f"Erreur HTTP lors du check indexer: {e}")
+                    print(
+                        f"Error occurred while checking indexer for TMDB ID {tmdb_id}: {e}")
                     return False
 
                 finally:
                     if sonarr_show_id and is_temporary_show:
-                        try:
-                            print(
-                                f"season {season_number}: Nettoyage... Suppression de la série temporaire ID {sonarr_show_id}")
-                            delete_url = f"{SONARR_URL}/api/v3/series/{sonarr_show_id}"
-                            await client.delete(
-                                delete_url,
-                                headers=headers,
-                                params={"deleteFiles": True},
-                                timeout=5.0
-                            )
-                        except httpx.RequestError:
-                            print(
-                                f"Impossible de nettoyer la série temporaire ID {sonarr_show_id}")
-                    else:
-                        print(
-                            f"season {season_number}: Conservation de la série en BDD (série permanente).")
+                        await remove_show_sonarr(sonarr_show_id)
 
         def update_button_ui(button, status: str) -> None:
-            """Modifie l'état visuel et interactif du bouton NiceGUI fourni."""
             if status == "DOWNLOADED":
                 button.props("icon=check_circle color=green flat")
                 button.set_text("Disponible")
@@ -534,14 +523,14 @@ def search_page() -> None:
             elif status == "UNAVAILABLE":
                 button.props("icon=block color=grey flat")
                 button.set_text("Introuvable")
-                button.disable()  # Rien sur les indexeurs
+                button.disable()
 
         async def process_dialog_buttons(tmdb_id: int, season_buttons: dict) -> None:
 
-            sonarr_data = await get_sonarr_data(tmdb_id)
+            show_data = await get_sonarr_data(tmdb_id)
 
             for season_num, button in season_buttons.items():
-                status = check_season_status(sonarr_data, season_num)
+                status = check_season_status(show_data, season_num)
                 if status == "NOT_MONITORED":
                     is_available = await check_indexer_for_season(tmdb_id, season_num)
                     status = "AVAILABLE" if is_available else "UNAVAILABLE"
