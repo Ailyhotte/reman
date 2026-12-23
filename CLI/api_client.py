@@ -1,11 +1,20 @@
+import asyncio
+
 import httpx
 
 TMDB_API_KEY = "c9d6bde1ee2774413d1779d0b9fc9ed1"
 RADARR_URL = "https://radarr.legrobato.site"
 RADARR_API_KEY = "3cc425e6e967491ea51e99d7fddfaf55"
 ROOT_FOLDER_MOVIES = "/data/media/movies"
+SONARR_URL = "https://sonarr.legrobato.site"
+SONARR_API_KEY = "8f6496b40e464dacb9ff9b210a7231ce"
+ROOT_FOLDER_SHOWS = "/data/media/tv_shows"
 
 RADARR_HEADERS = {"X-Api-Key": RADARR_API_KEY, "Content-Type": "application/json"}
+
+SONARR_HEADERS = {"X-Api-Key": SONARR_API_KEY, "Content-Type": "application/json"}
+
+RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
 
 class ApiError(Exception):
@@ -66,14 +75,14 @@ async def radarr_lookup(tmdb_id: int) -> list:
 
 
 async def add_radarr(
-    tmdbID: int,
+    tmdbId: int,
     *,
     quality_profile_id: int = 1,
     monitored: bool = False,
     timeout: float = 5.0,
 ) -> dict:
     payload = {
-        "tmdbId": tmdbID,
+        "tmdbId": tmdbId,
         "rootFolderPath": ROOT_FOLDER_MOVIES,
         "qualityProfileId": quality_profile_id,
         "monitored": monitored,
@@ -140,5 +149,149 @@ async def grab_radarr_release(
         code = exc.response.status_code
         raise ApiError(
             f"Erreur au grab Radarr (HTTP {code}) : {exc.response.text.strip()}",
+            status_code=code,
+        ) from exc
+
+
+async def sonarr_lookup(
+    tmdb_id: int,
+    *,
+    max_retries: int = 3,
+    base_delay: float = 0.5,
+    timeout: float = 10.0,
+) -> list[dict]:
+    lookup_url = f"{SONARR_URL}/api/v3/series/lookup"
+    params = {"term": f"tmdb:{tmdb_id}"}
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for attempt in range(max_retries + 1):
+            try:
+                response = await client.get(
+                    lookup_url,
+                    headers=SONARR_HEADERS,
+                    params=params,
+                )
+                response.raise_for_status()
+                data = response.json()
+                if not isinstance(data, list):
+                    raise ApiError("Unexpected Sonarr lookup payload format.")
+                return data
+
+            except httpx.TimeoutException as exc:
+                if attempt == max_retries:
+                    raise ApiError(
+                        f"Timeout during Sonarr lookup for tmdb:{tmdb_id} after {max_retries + 1} attempts."
+                    ) from exc
+
+            except httpx.HTTPStatusError as exc:
+                code = exc.response.status_code
+                detail = exc.response.text.strip()
+                if code not in RETRYABLE_STATUS_CODES or attempt == max_retries:
+                    raise ApiError(
+                        f"Sonarr lookup failed (HTTP {code}) : {detail}",
+                        status_code=code,
+                    ) from exc
+
+            except httpx.RequestError as exc:
+                if attempt == max_retries:
+                    raise ApiError(
+                        f"Unable to reach Sonarr for lookup tmdb:{tmdb_id}."
+                    ) from exc
+
+            delay = base_delay * (2**attempt)
+            await asyncio.sleep(delay)
+
+    raise ApiError(f"Sonarr lookup failed for tmdb:{tmdb_id}.")
+
+
+async def add_sonarr(
+    tmdbId: int,
+    TvdbId: int,
+    title: str,
+    *,
+    quality_profile_id: int = 7,
+    monitored: bool = False,
+    timeout: float = 5.0,
+) -> dict:
+    payload = {
+        "tmdbId": tmdbId,
+        "TvdbId": TvdbId,
+        "Title": title,
+        "rootFolderPath": ROOT_FOLDER_SHOWS,
+        "qualityProfileId": quality_profile_id,
+        "monitored": monitored,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                f"{SONARR_URL}/api/v3/series",
+                headers=SONARR_HEADERS,
+                json=payload,
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.TimeoutException as exc:
+        raise ApiError("Timeout while adding the show to Sonarr.") from exc
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        detail = exc.response.text.strip()
+        raise ApiError(
+            f"Sonarr refused (HTTP {code}) : {detail}",
+            status_code=code,
+        ) from exc
+    except httpx.RequestError as exc:
+        raise ApiError("Unable to contact Sonarr.") from exc
+
+
+async def get_sonarr_series_by_id(show_id: int, timeout: float = 10.0) -> dict:
+    url = f"{SONARR_URL}/api/v3/series/{show_id}"
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.get(url, headers=SONARR_HEADERS)
+        response.raise_for_status()
+        return response.json()
+
+
+async def interactive_search_sonarr(
+    show_id: int, season_number: int, timeout: float = 60.0
+) -> list[dict]:
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(
+                f"{SONARR_URL}/api/v3/release",
+                headers=SONARR_HEADERS,
+                params={"seriesId": show_id, "seasonNumber": season_number},
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.TimeoutException as exc:
+        raise ApiError("Timeout while Sonarr's interactive search ") from exc
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        raise ApiError(
+            f"Sonarr interactive search error (HTTP {code}) : {exc.response.text.strip()}",
+            status_code=code,
+        ) from exc
+    except httpx.RequestError as exc:
+        raise ApiError("Unable to contact Sonarr.") from exc
+
+
+async def grab_sonarr_release(
+    guid: str, indexer_id: int, timeout: float = 10.0
+) -> dict:
+    payload = {"guid": guid, "indexerId": indexer_id}
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                f"{SONARR_URL}/api/v3/release",
+                headers=SONARR_HEADERS,
+                json=payload,
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        raise ApiError(
+            f"Sonarr grab error (HTTP {code}) : {exc.response.text.strip()}",
             status_code=code,
         ) from exc
