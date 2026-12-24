@@ -1,6 +1,7 @@
 from api_client import (
     ApiError,
     add_sonarr,
+    get_sonarr_episode_ids,
     get_sonarr_series_by_id,
     grab_sonarr_release,
     interactive_search_sonarr,
@@ -112,8 +113,25 @@ async def search_and_grab_sonarr(show_id: int, season_number: int):
             if not indexer_id:
                 print("Failure to retrieve release indexer_id")
                 return
+
+            series_id = release.get("seriesId") or show_id
+            episode_ids = release.get("episodeIds") or []
+            if not episode_ids:
+                episode_ids = await get_sonarr_episode_ids(
+                    series_id=series_id,
+                    season_number=season_number,
+                )
+            if not episode_ids:
+                print("No episode IDs found for this season")
+                return
+
             try:
-                grab = await grab_sonarr_release(guid=guid, indexer_id=indexer_id)
+                grab = await grab_sonarr_release(
+                    guid=guid,
+                    indexer_id=indexer_id,
+                    series_id=series_id,
+                    episode_ids=episode_ids,
+                )
                 print(grab)
                 print("Release successfully grabbed")
             except ApiError as exc:

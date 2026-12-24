@@ -277,9 +277,19 @@ async def interactive_search_sonarr(
 
 
 async def grab_sonarr_release(
-    guid: str, indexer_id: int, timeout: float = 10.0
+    guid: str,
+    indexer_id: int,
+    *,
+    series_id: int | None = None,
+    episode_ids: list[int] | None = None,
+    timeout: float = 10.0,
 ) -> dict:
-    payload = {"guid": guid, "indexerId": indexer_id}
+    payload: dict = {"guid": guid, "indexerId": indexer_id}
+    if series_id is not None:
+        payload["seriesId"] = series_id
+    if episode_ids:
+        payload["episodeIds"] = episode_ids
+
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
@@ -295,3 +305,18 @@ async def grab_sonarr_release(
             f"Sonarr grab error (HTTP {code}) : {exc.response.text.strip()}",
             status_code=code,
         ) from exc
+
+
+async def get_sonarr_episode_ids(
+    series_id: int,
+    season_number: int,
+    timeout: float = 10.0,
+) -> list[int]:
+    params = {"seriesId": series_id, "seasonNumber": season_number}
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.get(
+            f"{SONARR_URL}/api/v3/episode", headers=SONARR_HEADERS, params=params
+        )
+        response.raise_for_status()
+        episodes = response.json()
+    return [ep["id"] for ep in episodes if "id" in ep]
