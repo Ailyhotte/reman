@@ -17,7 +17,7 @@ def format_size_gib(size_bytes: int) -> str:
 
 
 async def check_availability_radarr(media) -> int | None:
-
+    # -1 = error, -5  = already downloaded, else movie_id
     lookup = await radarr_lookup(media["id"])
     lookup = lookup[0]
     if not "id" in lookup:
@@ -28,18 +28,19 @@ async def check_availability_radarr(media) -> int | None:
             movie_id = movie.get("id")
             if not movie_id:
                 print("Failed to retrieve movie id")
-                return
+                return -1
         except ApiError as exc:
             print(f"Échec : {exc}")
-            return
+            return -1
         print(f"Successfully added : {movie.get('title')}")
+        return -6
 
     else:
         movie_id = lookup.get("id")
         print("Movie already added")
         if lookup.get("movieFile"):
             print("Film already downloaded and available")
-            return
+            return -5
     return movie_id
 
 
