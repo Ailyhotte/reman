@@ -32,21 +32,21 @@ async def check_availability_sonarr(media) -> int | None:
 
         print("Show not added yet, adding...")
         try:
-            show = await post_sonarr_series(tmdbId=tmdbId, TvdbId=tvdbId, title=title)
-            show_id = show.get("id")
-            if not show_id:
-                print("Failed to retrieve show id")
+            serie = await post_sonarr_series(tmdbId=tmdbId, TvdbId=tvdbId, title=title)
+            serie_id = serie.get("id")
+            if not serie_id:
+                print("Failed to retrieve serie id")
                 return
         except ApiError as exc:
             print(f"Failure : {exc}")
             return
-        print(f"Successfully added : {show.get('title')}")
+        print(f"Successfully added : {serie.get('title')}")
         return
 
     else:
-        show_id = lookup.get("id")
+        serie_id = lookup.get("id")
         print("Show already added")
-        return show_id
+        return serie_id
 
 
 #########################
@@ -54,13 +54,13 @@ async def check_availability_sonarr(media) -> int | None:
 #########################
 
 
-async def check_seasons_availability_sonarr(show_id: int) -> list[int] | None:
-    show_details = await get_sonarr_series_by_id(show_id=show_id)
-    season_count = show_details.get("statistics", 0).get("seasonCount", 0)
+async def check_seasons_availability_sonarr(serie_id: int) -> list[int] | None:
+    serie_details = await get_sonarr_series_by_id(serie_id=serie_id)
+    season_count = serie_details.get("statistics", 0).get("seasonCount", 0)
     if season_count == 0:
         print("Failed to retrieve season count")
         return
-    seasons = show_details.get("seasons", 0)
+    seasons = serie_details.get("seasons", 0)
     non_downloaded_seasons = list(range(1, season_count + 1))
     for s in seasons:
         stats = s.get("statistics")
@@ -76,13 +76,13 @@ async def check_seasons_availability_sonarr(show_id: int) -> list[int] | None:
 ######################
 
 
-async def search_and_grab_sonarr(show_id: int, season_number: int):
+async def search_and_grab_sonarr(serie_id: int, season_number: int):
     search = input("Trigger interactive search (y/n) : ")
     if search == "y":
         try:
             print("Looking for releases...")
             releases = await get_sonarr_releases(
-                show_id=show_id, season_number=season_number
+                serie_id=serie_id, season_number=season_number
             )
             if not releases:
                 print("No releases found")
@@ -114,7 +114,7 @@ async def search_and_grab_sonarr(show_id: int, season_number: int):
                 print("Failure to retrieve release indexer_id")
                 return
 
-            series_id = release.get("seriesId") or show_id
+            series_id = release.get("seriesId") or serie_id
             episode_ids = release.get("episodeIds") or []
             if not episode_ids:
                 episode_ids = await get_sonarr_episode_ids(

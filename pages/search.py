@@ -10,18 +10,13 @@ from radarr import (
     lookup_radarr_movie,
     search_releases_radarr,
 )
-
-TMDB_API_KEY = "c9d6bde1ee2774413d1779d0b9fc9ed1"
-RADARR_URL = "https://radarr.legrobato.site"
-RADARR_API_KEY = "3cc425e6e967491ea51e99d7fddfaf55"
-ROOT_FOLDER_MOVIES = "/data/media/movies"
-SONARR_URL = "https://sonarr.legrobato.site"
-SONARR_API_KEY = "8f6496b40e464dacb9ff9b210a7231ce"
-ROOT_FOLDER_SHOWS = "/data/media/tv_shows"
-
-RADARR_HEADERS = {"X-Api-Key": RADARR_API_KEY, "Content-Type": "application/json"}
-
-SONARR_HEADERS = {"X-Api-Key": SONARR_API_KEY, "Content-Type": "application/json"}
+from sonarr import (
+    auto_download_season_sonarr,
+    grab_release_sonarr,
+    lookup_sonarr_seasons,
+    lookup_sonarr_serie,
+    search_releases_season_sonarr,
+)
 
 
 def format_size_gib(size_bytes: int) -> str:
@@ -29,28 +24,46 @@ def format_size_gib(size_bytes: int) -> str:
 
 
 async def handle_grab(
-    release: dict, media_type: str, btn: ui.button, dialog: ui.dialog
+    release: dict,
+    media_type: str,
+    btn: ui.button,
+    serie_id: int | None = None,
+    season_number: int | None = None,
 ) -> None:
     btn.disable()
     try:
         if media_type == "movie":
-            await grab_release_radarr(release)
+            await grab_release_radarr(release=release)
         else:
-            await grab_release_sonarr(release)
+            if serie_id and season_number:
+                await grab_release_sonarr(
+                    release=release, serie_id=serie_id, season_number=season_number
+                )
+            else:
+                ui.notify("Erreur de la récupération du fichier")
+                return
         ui.notify("Release envoyée au téléchargement", type="positive")
     except Exception as exc:  # noqa: BLE001
         ui.notify(f"Échec du grab : {exc}", type="negative")
 
 
 async def handle_automatic_grab(
-    movie_id: int, media_type: str, dialog: ui.dialog, btn: ui.button
+    media_id: int,
+    media_type: str,
+    dialog: ui.dialog,
+    btn: ui.button,
+    season_number: int | None = None,
 ) -> None:
     btn.disable()
     try:
         if media_type == "movie":
-            await auto_download_movie_radarr(movie_id)
+            await auto_download_movie_radarr(movie_id=media_id)
         else:
-            await auto_download_movie_radarr(movie_id)
+            if season_number:
+                res = await auto_download_season_sonarr(
+                    series_id=media_id, season_number=season_number
+                )
+                print(res)
         ui.notify("Téléchargement lancé", type="positive")
         dialog.close()
     except ApiError as exc:
@@ -78,10 +91,11 @@ def search_page() -> None:
         ###################
         # MOVIES / RADARR #
         ###################
+
         async def open_dialog_movie(media) -> None:
             movie_id = await lookup_radarr_movie(media=media)
             match movie_id:
-                case -1, None:
+                case None:
                     ui.notify("Erreur lors de la récupération des informations")
                     return
                 case -5:
@@ -105,7 +119,7 @@ def search_page() -> None:
                         "Téléchargement automatique",
                         icon="download",
                         on_click=lambda e: handle_automatic_grab(
-                            movie_id=movie_id,  # type: ignore
+                            media_id=movie_id,  # type: ignore
                             media_type="movie",
                             btn=e.sender,  # type: ignore
                             dialog=dialog,
@@ -159,73 +173,129 @@ def search_page() -> None:
                                         release=rel,
                                         media_type="movie",
                                         btn=e.sender,  # type: ignore
-                                        dialog=dialog,
                                     ),
                                 ).props("flat dense round")
             dialog.open()
 
         ###################
-        # SHOWS / SONARR  #
+        # SERIES / SONARR  #
         ###################
 
-        def update_button_ui(button, status: str) -> None:
-            if status == "DOWNLOADED":
-                button.props("icon=check_circle color=green flat")
-                button.set_text("Disponible")
-                button.disable()
+        async def open_dialog_serie(media: int) -> None:
+            serie_id = await lookup_sonarr_serie(media=media)
+            if not serie_id:
+                ui.notify("Erreur lors de la récupération des informations")
+                return
+            res = await lookup_sonarr_seasons(serie_id=serie_id)
+            if not res:
+                ui.notify("Erreur lors de la récupération des informations")
+                return
+            downloaded_seasons, season_count = res
 
-            elif status == "MONITORED":
-                button.props("icon=cloud_download color=orange flat")
-                button.set_text("En cours")
-                button.disable()
+            with (  # noqa: SIM117
+                ui.dialog() as dialog,
+                ui.card().classes(
+                    "w-[95vw] max-w-6xl h-[88vh] flex flex-col p-4 gap-3"
+                ),
+            ):
+                with ui.column():
+                    for i in range(1, season_count + 1):
+                        btn = ui.button(f"Saison {i}")
+                        if i in downloaded_seasons:
+                            btn.disable()
+                        else:
 
-            elif status == "AVAILABLE":
-                button.props("icon=download color=primary raised")
-                button.set_text("Télécharger")
-                button.enable()
-                # Ici tu pourras ajouter un : button.on_click(lambda: start_download(season_number))
+                            async def _on_click(
+                                _, s_id=serie_id, season_num=i, dlg=dialog
+                            ) -> None:
+                                await open_dialog_season(
+                                    serie_id=s_id,
+                                    season_number=season_num,
+                                    parent_dialog=dlg,
+                                )
 
-            elif status == "UNAVAILABLE":
-                button.props("icon=block color=grey flat")
-                button.set_text("Introuvable")
-                button.disable()
-
-        async def process_dialog_buttons(tmdb_id: int, season_buttons: dict) -> None:
-
-            show_data = await get_sonarr_data(tmdb_id)
-
-            for season_num, button in season_buttons.items():
-                status = check_season_status(show_data, season_num)
-                if status == "NOT_MONITORED":
-                    is_available = await check_indexer_for_season(tmdb_id, season_num)
-                    status = "AVAILABLE" if is_available else "UNAVAILABLE"
-
-                update_button_ui(button, status)
-
-        async def open_dialog_show(tmdb_id: int, season_count: int) -> None:
-            season_buttons = {}
-
-            # À remplacer par tes données lookup_data.get("title")
-            title = "Lorem Ipsum"
-
-            with ui.dialog() as dialog, ui.card().classes("w-96"):
-                ui.label(title).classes("text-xl font-bold")
-
-                for i in range(season_count):
-                    season_num = i + 1
-                    with ui.row().classes("items-center justify-between w-full gap-4"):
-                        ui.label(f"Saison {season_num}").classes("font-medium")
-
-                        btn = ui.button(icon="hourglass_empty").props("size=md flat")
-                        btn.disable()
-                        season_buttons[season_num] = btn
-
-                ui.button("Fermer", on_click=dialog.close).classes(
-                    "mt-4 bg-gray-500 text-white w-full"
-                )
-
+                            btn.on_click(_on_click)
             dialog.open()
-            asyncio.create_task(process_dialog_buttons(tmdb_id, season_buttons))
+
+        async def open_dialog_season(
+            serie_id: int, season_number: int, parent_dialog: ui.dialog
+        ) -> None:
+            parent_dialog.close()
+            releases = await search_releases_season_sonarr(serie_id=serie_id, season_number=season_number)  # type: ignore
+            if not releases:
+                ui.notify("Pas de fichiers trouvés pour le moment")
+                return
+            with (
+                ui.dialog() as dialog,
+                ui.card().classes(
+                    "w-[95vw] max-w-6xl h-[88vh] flex flex-col p-4 gap-3"
+                ),
+            ):
+                with ui.row().classes("w-full items-center justify-between shrink-0"):
+                    ui.button(
+                        "Téléchargement automatique",
+                        icon="download",
+                        on_click=lambda e: handle_automatic_grab(
+                            media_id=serie_id,  # type: ignore
+                            media_type="serie",
+                            season_number=season_number,
+                            btn=e.sender,  # type: ignore
+                            dialog=dialog,
+                        ),
+                    )
+                    ui.button(icon="close", on_click=dialog.close).props("flat round")
+
+                with ui.expansion("Détails", value=True).classes(
+                    "w-full flex-1 min-h-0 flex flex-col"
+                ):
+                    # En-tête aligné sur la même grille que les cartes
+                    with ui.row().classes(
+                        "w-full grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
+                        "items-center gap-3 px-4 py-2 font-semibold text-sm opacity-75"
+                    ):
+                        ui.label("Torrent").classes("min-w-0")
+                        ui.label("Qualité").classes("whitespace-nowrap")
+                        ui.label("Taille").classes("whitespace-nowrap")
+                        ui.label("Seeders").classes("whitespace-nowrap text-right")
+                        ui.label("").classes("w-8")
+
+                    # Liste scrollable
+                    with ui.column().classes(
+                        "w-full flex-1 min-h-0 overflow-y-auto gap-2 pr-1"
+                    ):
+                        for r in releases:
+                            title = r.get("title") or "Sans titre"
+                            quality = (
+                                (r.get("quality") or {})
+                                .get("quality", {})
+                                .get("name", "Inconnue")
+                            )
+                            size = format_size_gib(r.get("size", 0))
+                            seeders = r.get("seeders", 0)
+
+                            with ui.card().classes(
+                                "w-full grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
+                                "items-center gap-3 px-4 py-3 shrink-0"
+                            ):
+                                ui.label(title).classes("min-w-0 truncate").tooltip(
+                                    title
+                                )
+                                ui.label(quality).classes("whitespace-nowrap text-sm")
+                                ui.label(size).classes("whitespace-nowrap text-sm")
+                                ui.label(str(seeders)).classes(
+                                    "whitespace-nowrap text-sm text-right"
+                                )
+                                ui.button(
+                                    icon="download",
+                                    on_click=lambda e, rel=r: handle_grab(
+                                        release=rel,
+                                        media_type="serie",
+                                        serie_id=serie_id,
+                                        season_number=season_number,
+                                        btn=e.sender,  # type: ignore
+                                    ),
+                                ).props("flat dense round")
+            dialog.open()
 
         @ui.refreshable
         async def display_results() -> None:
@@ -301,9 +371,7 @@ def search_page() -> None:
                                     "bg-gray-500 text-white font-semibold px-4"
                                 ).on(
                                     "click",
-                                    lambda e, m=media, sc=season_count: open_dialog_show(
-                                        m, sc
-                                    ),
+                                    lambda _, m=media: open_dialog_serie(m),
                                 )
                             elif media_type == "movie":
                                 ui.button(
@@ -313,7 +381,7 @@ def search_page() -> None:
                                     "bg-gray-500 text-white font-semibold px-4"
                                 ).on(
                                     "click",
-                                    lambda e, m=media: open_dialog_movie(m),
+                                    lambda _, m=media: open_dialog_movie(m),
                                 )
 
                 return

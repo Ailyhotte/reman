@@ -8,10 +8,6 @@ from api_client import (
 )
 
 
-def format_size_gib(size_bytes: int) -> str:
-    return f"{size_bytes / (1024 ** 3):.1f} GB"
-
-
 async def search_releases_radarr(movie_id: int) -> list | None:
     try:
         print("Looking for releases...")
@@ -26,7 +22,7 @@ async def search_releases_radarr(movie_id: int) -> list | None:
 
 
 async def lookup_radarr_movie(media) -> int | None:
-    # -1 = error, -5  = already downloaded, else movie_id
+    # None = error, -5  = already downloaded, else movie_id
     lookup = await get_radarr_movie_lookup(media["id"])
     lookup = lookup[0]
     if not "id" in lookup:
@@ -37,10 +33,10 @@ async def lookup_radarr_movie(media) -> int | None:
             movie_id = movie.get("id")
             if not movie_id:
                 print("Failed to retrieve movie id")
-                return -1
+                return
         except ApiError as exc:
             print(f"Échec : {exc}")
-            return -1
+            return
         print(f"Successfully added : {movie.get('title')}")
         return movie_id
 

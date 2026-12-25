@@ -5,8 +5,8 @@ from api_client import (
 )
 from radarr import lookup_radarr_movie, search_and_grab_radarr
 from sonarr import (
-    check_availability_sonarr,
-    check_seasons_availability_sonarr,
+    lookup_sonarr_serie,
+    lookup_sonarr_seasons,
     search_and_grab_sonarr,
 )
 
@@ -25,7 +25,7 @@ async def main() -> None:
         print(
             (i.get("title") + " | movie")
             if i.get("title")
-            else (i.get("name") + " | show")
+            else (i.get("name") + " | serie")
         )
         print("##################")
 
@@ -41,13 +41,11 @@ async def main() -> None:
             return
         await search_and_grab_radarr(movie_id=movie_id)
 
-    else:  # tv_show
-        show_id = await check_availability_sonarr(media=media)
-        if not show_id:
+    else:  # tv_serie
+        serie_id = await lookup_sonarr_serie(media=media)
+        if not serie_id:
             return
-        non_downloaded_seasons = await check_seasons_availability_sonarr(
-            show_id=show_id
-        )
+        non_downloaded_seasons = await lookup_sonarr_seasons(serie_id=serie_id)
         print("Non downloaded seasons : ", non_downloaded_seasons)
         if non_downloaded_seasons:
             choice = int(input("Choose one to search : "))
@@ -56,7 +54,7 @@ async def main() -> None:
                     input(f"Choose one to search in  {non_downloaded_seasons} : ")
                 )
 
-        await search_and_grab_sonarr(show_id=show_id, season_number=choice)
+        await search_and_grab_sonarr(serie_id=serie_id, season_number=choice)
 
 
 if __name__ == "__main__":

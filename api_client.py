@@ -8,7 +8,7 @@ RADARR_API_KEY = "3cc425e6e967491ea51e99d7fddfaf55"
 ROOT_FOLDER_MOVIES = "/data/media/movies"
 SONARR_URL = "https://sonarr.legrobato.site"
 SONARR_API_KEY = "8f6496b40e464dacb9ff9b210a7231ce"
-ROOT_FOLDER_SHOWS = "/data/media/tv_shows"
+ROOT_FOLDER_SERIES = "/data/media/tv_shows"
 
 RADARR_HEADERS = {"X-Api-Key": RADARR_API_KEY, "Content-Type": "application/json"}
 
@@ -39,7 +39,7 @@ async def fetch_tmdb_results(query: str) -> list:
                 data = response.json()
                 raw_results = data.get("results", [])
 
-                # Filter out 'person' media types, we only want movies and TV shows
+                # Filter out 'person' media types, we only want movies and TV series
                 filtered_results = [
                     item
                     for item in raw_results
@@ -248,7 +248,7 @@ async def post_sonarr_series(
         "tmdbId": tmdbId,
         "TvdbId": TvdbId,
         "Title": title,
-        "rootFolderPath": ROOT_FOLDER_SHOWS,
+        "rootFolderPath": ROOT_FOLDER_SERIES,
         "qualityProfileId": quality_profile_id,
         "monitored": monitored,
     }
@@ -263,7 +263,7 @@ async def post_sonarr_series(
             response.raise_for_status()
             return response.json()
     except httpx.TimeoutException as exc:
-        raise ApiError("Timeout while adding the show to Sonarr.") from exc
+        raise ApiError("Timeout while adding the serie to Sonarr.") from exc
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         detail = exc.response.text.strip()
@@ -275,8 +275,8 @@ async def post_sonarr_series(
         raise ApiError("Unable to contact Sonarr.") from exc
 
 
-async def get_sonarr_series_by_id(show_id: int, timeout: float = 10.0) -> dict:
-    url = f"{SONARR_URL}/api/v3/series/{show_id}"
+async def get_sonarr_series_by_id(serie_id: int, timeout: float = 10.0) -> dict:
+    url = f"{SONARR_URL}/api/v3/series/{serie_id}"
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.get(url, headers=SONARR_HEADERS)
         response.raise_for_status()
@@ -284,14 +284,14 @@ async def get_sonarr_series_by_id(show_id: int, timeout: float = 10.0) -> dict:
 
 
 async def get_sonarr_releases(
-    show_id: int, season_number: int, timeout: float = 60.0
+    serie_id: int, season_number: int, timeout: float = 60.0
 ) -> list[dict]:
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.get(
                 f"{SONARR_URL}/api/v3/release",
                 headers=SONARR_HEADERS,
-                params={"seriesId": show_id, "seasonNumber": season_number},
+                params={"seriesId": serie_id, "seasonNumber": season_number},
             )
             response.raise_for_status()
             return response.json()
