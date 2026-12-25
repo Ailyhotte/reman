@@ -1,10 +1,10 @@
 from api_client import (
     ApiError,
-    add_sonarr,
+    post_sonarr_series,
     get_sonarr_episode_ids,
     get_sonarr_series_by_id,
-    grab_sonarr_release,
-    interactive_search_sonarr,
+    post_sonarr_release,
+    get_sonarr_releases,
     sonarr_lookup,
 )
 
@@ -32,7 +32,7 @@ async def check_availability_sonarr(media) -> int | None:
 
         print("Show not added yet, adding...")
         try:
-            show = await add_sonarr(tmdbId=tmdbId, TvdbId=tvdbId, title=title)
+            show = await post_sonarr_series(tmdbId=tmdbId, TvdbId=tvdbId, title=title)
             show_id = show.get("id")
             if not show_id:
                 print("Failed to retrieve show id")
@@ -81,7 +81,7 @@ async def search_and_grab_sonarr(show_id: int, season_number: int):
     if search == "y":
         try:
             print("Looking for releases...")
-            releases = await interactive_search_sonarr(
+            releases = await get_sonarr_releases(
                 show_id=show_id, season_number=season_number
             )
             if not releases:
@@ -126,7 +126,7 @@ async def search_and_grab_sonarr(show_id: int, season_number: int):
                 return
 
             try:
-                grab = await grab_sonarr_release(
+                grab = await post_sonarr_release(
                     guid=guid,
                     indexer_id=indexer_id,
                     series_id=series_id,

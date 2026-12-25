@@ -1,9 +1,9 @@
 from api_client import (
     ApiError,
-    add_radarr,
-    grab_radarr_release,
-    interactive_search_radarr,
-    radarr_lookup,
+    post_radarr_movie,
+    post_radarr_release,
+    get_radarr_releases,
+    get_radarr_movie_lookup,
 )
 
 
@@ -17,30 +17,28 @@ def format_size_gib(size_bytes: int) -> str:
 
 
 async def check_availability_radarr(media) -> int | None:
-    # -1 = error, -5  = already downloaded, else movie_id
-    lookup = await radarr_lookup(media["id"])
+    lookup = await get_radarr_movie_lookup(media["id"])
     lookup = lookup[0]
     if not "id" in lookup:
         tmdbId = lookup.get("tmdbId")
         print("movie not added yet, adding...")
         try:
-            movie = await add_radarr(tmdbId)
+            movie = await post_radarr_movie(tmdbId)
             movie_id = movie.get("id")
             if not movie_id:
                 print("Failed to retrieve movie id")
-                return -1
+                return
         except ApiError as exc:
             print(f"Échec : {exc}")
-            return -1
+            return
         print(f"Successfully added : {movie.get('title')}")
-        return -6
 
     else:
         movie_id = lookup.get("id")
         print("Movie already added")
         if lookup.get("movieFile"):
             print("Film already downloaded and available")
-            return -5
+            return
     return movie_id
 
 
@@ -54,7 +52,7 @@ async def search_and_grab_radarr(movie_id):
     if search == "y":
         try:
             print("Looking for releases...")
-            releases = await interactive_search_radarr(movie_id=movie_id)
+            releases = await get_radarr_releases(movie_id=movie_id)
             if not releases:
                 print("No releases found")
                 return
@@ -85,7 +83,7 @@ async def search_and_grab_radarr(movie_id):
                 print("Failure to retrieve release indexer_id")
                 return
             try:
-                grab = await grab_radarr_release(guid=guid, indexer_id=indexer_id)
+                grab = await post_radarr_release(guid=guid, indexer_id=indexer_id)
                 print(grab)
                 print("Release successfully grabbed")
             except ApiError as exc:

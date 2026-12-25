@@ -1,11 +1,15 @@
 import asyncio
 
-import httpx
 from nicegui import app, ui
 
-from api_client import fetch_tmdb_results, fetch_tmdb_details
+from api_client import ApiError, fetch_tmdb_details, fetch_tmdb_results
 from layout import base_layout
-from radarr import check_availability_radarr, search_releases_radarr
+from radarr import (
+    auto_download_movie_radarr,
+    grab_release_radarr,
+    lookup_radarr_movie,
+    search_releases_radarr,
+)
 
 TMDB_API_KEY = "c9d6bde1ee2774413d1779d0b9fc9ed1"
 RADARR_URL = "https://radarr.legrobato.site"
@@ -22,6 +26,38 @@ SONARR_HEADERS = {"X-Api-Key": SONARR_API_KEY, "Content-Type": "application/json
 
 def format_size_gib(size_bytes: int) -> str:
     return f"{size_bytes / (1024 ** 3):.1f} GB"
+
+
+async def handle_grab(
+    release: dict, media_type: str, btn: ui.button, dialog: ui.dialog
+) -> None:
+    btn.disable()
+    try:
+        if media_type == "movie":
+            await grab_release_radarr(release)
+        else:
+            await grab_release_sonarr(release)
+        ui.notify("Release envoyée au téléchargement", type="positive")
+    except Exception as exc:  # noqa: BLE001
+        ui.notify(f"Échec du grab : {exc}", type="negative")
+
+
+async def handle_automatic_grab(
+    movie_id: int, media_type: str, dialog: ui.dialog, btn: ui.button
+) -> None:
+    btn.disable()
+    try:
+        if media_type == "movie":
+            await auto_download_movie_radarr(movie_id)
+        else:
+            await auto_download_movie_radarr(movie_id)
+        ui.notify("Téléchargement lancé", type="positive")
+        dialog.close()
+    except ApiError as exc:
+        short_msg = str(exc).splitlines()[0]
+        ui.notify(f"Échec : {short_msg}", type="negative")
+    finally:
+        btn.enable()
 
 
 def search_page() -> None:
@@ -42,44 +78,8 @@ def search_page() -> None:
         ###################
         # MOVIES / RADARR #
         ###################
-
-        # async def update_dialog_movie(tmdb_id: int, request_btn: ui.button) -> None:
-        #     print("Checking availability for movie with tmdb_id:", tmdb_id)
-        #     availability_status = await check_availability_movie(tmdb_id)
-        #     match availability_status:
-        #         case -1:
-        #             request_btn.set_text("Indisponible")
-        #             request_btn.set_background_color("red")
-        #             request_btn.set_icon("error")
-        #             request_btn.disable()
-        #             return
-        #         case 0:
-        #             request_btn.set_text("Déjà disponible")
-        #             request_btn.set_background_color("green")
-        #             request_btn.set_icon("check")
-        #             request_btn.disable()
-        #             return
-        #         case 1:match
-        #             request_btn.set_text("Déjà en attente")
-        #             request_btn.set_background_color("orange")
-        #             request_btn.set_icon("hourglass_empty")
-        #             request_btn.disable()
-        #             return
-        #         case 2:
-        #             request_btn.set_text("Télécharger")
-        #             request_btn.set_background_color("blue")
-        #             request_btn.set_icon("cloud_download")
-        #             request_btn.enable()
-        #         case 3:
-        #             request_btn.set_text("Indisponible")
-        #             request_btn.set_background_color("red")
-        #             request_btn.set_icon("error")
-        #             request_btn.disable()
-        #     return
-
         async def open_dialog_movie(media) -> None:
-            # details = await fetch_tmdb_details(media_type, tmdb_id)
-            movie_id = await check_availability_radarr(media=media)
+            movie_id = await lookup_radarr_movie(media=media)
             match movie_id:
                 case -1, None:
                     ui.notify("Erreur lors de la récupération des informations")
@@ -94,39 +94,74 @@ def search_page() -> None:
             if not releases:
                 ui.notify("Pas de fichiers trouvés pour le moment")
                 return
-            with ui.column().classes("w-full max-w-3xl mx-auto items-center"):
-                for r in releases:
-                    with ui.card().classes(
-                        "w-full items-center flex-row justify-between relative p-4"
-                    ):
-                        ui.label(r.get("title"))
-                        r.get("quality", {}).get("quality", {}).get("name", "Inconnue")
-                        format_size_gib(r.get("size", 0))
-                        r.get("seeders")
-
-            with ui.dialog() as dialog, ui.card():
-                ui.label(title).classes("text-xl font-bold")
-                automatic_choice_button = ui.button(
-                    "Téléchargement automatique", on_click=None
-                )
-
-                request_btn = (
+            with (
+                ui.dialog() as dialog,
+                ui.card().classes(
+                    "w-[95vw] max-w-6xl h-[88vh] flex flex-col p-4 gap-3"
+                ),
+            ):
+                with ui.row().classes("w-full items-center justify-between shrink-0"):
                     ui.button(
-                        "Button template 1",
-                        icon="hourglass_empty",
-                        on_click=lambda e, mi=tmdb_id: download_movie(mi),
+                        "Téléchargement automatique",
+                        icon="download",
+                        on_click=lambda e: handle_automatic_grab(
+                            movie_id=movie_id,  # type: ignore
+                            media_type="movie",
+                            btn=e.sender,  # type: ignore
+                            dialog=dialog,
+                        ),
                     )
-                    .props("size=md")
-                    .classes("bg-primary text-white font-semibold px-4")
-                )
-                request_btn.disable()
-                ui.button("Fermer", on_click=dialog.close).props("size=md").classes(
-                    "bg-gray-500 text-white font-semibold px-4"
-                )
+                    ui.button(icon="close", on_click=dialog.close).props("flat round")
 
-            dialog.on(
-                "show", lambda _, mi=tmdb_id, r=request_btn: update_dialog_movie(mi, r)
-            )
+                with ui.expansion("Détails", value=True).classes(
+                    "w-full flex-1 min-h-0 flex flex-col"
+                ):
+                    # En-tête aligné sur la même grille que les cartes
+                    with ui.row().classes(
+                        "w-full grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
+                        "items-center gap-3 px-4 py-2 font-semibold text-sm opacity-75"
+                    ):
+                        ui.label("Torrent").classes("min-w-0")
+                        ui.label("Qualité").classes("whitespace-nowrap")
+                        ui.label("Taille").classes("whitespace-nowrap")
+                        ui.label("Seeders").classes("whitespace-nowrap text-right")
+                        ui.label("").classes("w-8")
+
+                    # Liste scrollable
+                    with ui.column().classes(
+                        "w-full flex-1 min-h-0 overflow-y-auto gap-2 pr-1"
+                    ):
+                        for r in releases:
+                            title = r.get("title") or "Sans titre"
+                            quality = (
+                                (r.get("quality") or {})
+                                .get("quality", {})
+                                .get("name", "Inconnue")
+                            )
+                            size = format_size_gib(r.get("size", 0))
+                            seeders = r.get("seeders", 0)
+
+                            with ui.card().classes(
+                                "w-full grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
+                                "items-center gap-3 px-4 py-3 shrink-0"
+                            ):
+                                ui.label(title).classes("min-w-0 truncate").tooltip(
+                                    title
+                                )
+                                ui.label(quality).classes("whitespace-nowrap text-sm")
+                                ui.label(size).classes("whitespace-nowrap text-sm")
+                                ui.label(str(seeders)).classes(
+                                    "whitespace-nowrap text-sm text-right"
+                                )
+                                ui.button(
+                                    icon="download",
+                                    on_click=lambda e, rel=r: handle_grab(
+                                        release=rel,
+                                        media_type="movie",
+                                        btn=e.sender,  # type: ignore
+                                        dialog=dialog,
+                                    ),
+                                ).props("flat dense round")
             dialog.open()
 
         ###################

@@ -74,7 +74,7 @@ async def fetch_tmdb_details(media_type: str, media_id: int) -> dict:
             return {}
 
 
-async def radarr_lookup(tmdb_id: int) -> list:
+async def get_radarr_movie_lookup(tmdb_id: int) -> list:
     async with httpx.AsyncClient() as client:
         try:
             lookup_url = f"{RADARR_URL}/api/v3/movie/lookup"
@@ -94,7 +94,7 @@ async def radarr_lookup(tmdb_id: int) -> list:
             return [-1]
 
 
-async def add_radarr(
+async def post_radarr_movie(
     tmdbId: int,
     *,
     quality_profile_id: int = 1,
@@ -130,7 +130,7 @@ async def add_radarr(
         raise ApiError("Impossible de contacter Radarr.") from exc
 
 
-async def interactive_search_radarr(movie_id: int, timeout: float = 60.0) -> list[dict]:
+async def get_radarr_releases(movie_id: int, timeout: float = 60.0) -> list[dict]:
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.get(
@@ -152,7 +152,7 @@ async def interactive_search_radarr(movie_id: int, timeout: float = 60.0) -> lis
         raise ApiError("Impossible de contacter Radarr.") from exc
 
 
-async def grab_radarr_release(
+async def post_radarr_release(
     guid: str, indexer_id: int, timeout: float = 10.0
 ) -> dict:
     payload = {"guid": guid, "indexerId": indexer_id}
@@ -171,6 +171,17 @@ async def grab_radarr_release(
             f"Erreur au grab Radarr (HTTP {code}) : {exc.response.text.strip()}",
             status_code=code,
         ) from exc
+
+
+async def post_radarr_command(payload: dict, timeout: float = 10.0) -> dict:
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(
+            f"{RADARR_URL}/api/v3/command",
+            headers=RADARR_HEADERS,
+            json=payload,
+        )
+        response.raise_for_status()
+        return response.json()
 
 
 async def sonarr_lookup(
@@ -224,7 +235,7 @@ async def sonarr_lookup(
     raise ApiError(f"Sonarr lookup failed for tmdb:{tmdb_id}.")
 
 
-async def add_sonarr(
+async def post_sonarr_series(
     tmdbId: int,
     TvdbId: int,
     title: str,
@@ -272,7 +283,7 @@ async def get_sonarr_series_by_id(show_id: int, timeout: float = 10.0) -> dict:
         return response.json()
 
 
-async def interactive_search_sonarr(
+async def get_sonarr_releases(
     show_id: int, season_number: int, timeout: float = 60.0
 ) -> list[dict]:
     try:
@@ -296,7 +307,7 @@ async def interactive_search_sonarr(
         raise ApiError("Unable to contact Sonarr.") from exc
 
 
-async def grab_sonarr_release(
+async def post_sonarr_release(
     guid: str,
     indexer_id: int,
     *,
@@ -340,3 +351,14 @@ async def get_sonarr_episode_ids(
         response.raise_for_status()
         episodes = response.json()
     return [ep["id"] for ep in episodes if "id" in ep]
+
+
+async def post_sonarr_command(payload: dict, timeout: float = 10.0) -> dict:
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(
+            f"{SONARR_URL}/api/v3/command",
+            headers=SONARR_HEADERS,
+            json=payload,
+        )
+        response.raise_for_status()
+        return response.json()

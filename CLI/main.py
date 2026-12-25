@@ -3,7 +3,7 @@ import asyncio
 from api_client import (
     fetch_tmdb_results,
 )
-from radarr import check_availability_radarr, search_and_grab_radarr
+from radarr import lookup_radarr_movie, search_and_grab_radarr
 from sonarr import (
     check_availability_sonarr,
     check_seasons_availability_sonarr,
@@ -36,7 +36,7 @@ async def main() -> None:
     media = medias[choice]
 
     if media.get("title"):  # movie
-        movie_id = await check_availability_radarr(media=media)
+        movie_id = await lookup_radarr_movie(media=media)
         if not movie_id:
             return
         await search_and_grab_radarr(movie_id=movie_id)
