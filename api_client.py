@@ -342,3 +342,30 @@ async def post_sonarr_command(payload: dict, timeout: float = 10.0) -> dict:
         )
         response.raise_for_status()
         return response.json()
+
+
+async def put_sonarr_series(
+    serie_id: int,
+    payload: dict,
+    timeout: float = 10.0,
+) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.put(
+                f"{SONARR_URL}/api/v3/series/{serie_id}",
+                headers=SONARR_HEADERS,
+                json=payload,
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.TimeoutException as exc:
+        raise ApiError("Timeout while updating the serie in Sonarr.") from exc
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        detail = exc.response.text.strip()
+        raise ApiError(
+            f"Sonarr update error (HTTP {code}) : {detail}",
+            status_code=code,
+        ) from exc
+    except httpx.RequestError as exc:
+        raise ApiError("Unable to contact Sonarr.") from exc

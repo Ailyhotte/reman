@@ -6,6 +6,7 @@ from api_client import (
     post_sonarr_command,
     post_sonarr_release,
     post_sonarr_series,
+    put_sonarr_series,
     sonarr_lookup,
 )
 
@@ -110,6 +111,7 @@ async def grab_release_sonarr(release: dict, serie_id: int, season_number: int) 
 
 
 async def auto_download_season_sonarr(series_id: int, season_number: int) -> dict:
+    await ensure_season_monitored_sonarr(series_id, season_number)
     try:
         result = await post_sonarr_command(
             {
@@ -132,3 +134,27 @@ async def auto_download_season_sonarr(series_id: int, season_number: int) -> dic
         season_number,
     )
     return result
+
+
+async def ensure_season_monitored_sonarr(series_id: int, season_number: int) -> None:
+    series = await get_sonarr_series_by_id(series_id)
+    changed = False
+
+    if not series.get("monitored", False):
+        series["monitored"] = True
+        changed = True
+
+    for season in series.get("seasons", []):
+        if season.get("seasonNumber") == season_number and not season.get(
+            "monitored", False
+        ):
+            season["monitored"] = True
+            changed = True
+
+    if changed:
+        await put_sonarr_series(series_id, series)
+        print(
+            "Série/saison passée en monitored=True pour series_id=%s season=%s",
+            series_id,
+            season_number,
+        )

@@ -38,7 +38,7 @@ async def handle_grab(
                     release=release, serie_id=serie_id, season_number=season_number
                 )
             else:
-                ui.notify("Erreur de la récupération du fichier")
+                ui.notify("Erreur de la récupération du fichier", type="negative")
                 return
         ui.notify("Release envoyée au téléchargement", type="positive")
     except Exception as exc:  # noqa: BLE001
@@ -72,38 +72,63 @@ async def handle_automatic_grab(
 
 
 async def open_dialog_season(
-    serie_id: int, season_number: int, parent_dialog: ui.dialog
+    serie_id: int,
+    season_number: int,
+    parent_dialog: ui.dialog,
+    serie_title: str | None = None,
 ) -> None:
-    releases = await search_releases_season_sonarr(serie_id=serie_id, season_number=season_number)  # type: ignore
+    releases = await search_releases_season_sonarr(
+        serie_id=serie_id, season_number=season_number
+    )
     if not releases:
-        ui.notify("Pas de fichiers trouvés pour le moment")
+        ui.notify("Pas de fichiers trouvés pour le moment", type="negative")
         parent_dialog.close()
         return
+
+    header_title = (
+        f"{serie_title} — Saison {season_number}"
+        if serie_title
+        else f"Saison {season_number}"
+    )
+
     with (
         ui.dialog() as dialog,
-        ui.card().classes("w-[95vw] max-w-6xl h-[88vh] flex flex-col p-4 gap-3"),
+        ui.card().classes(
+            "w-[95vw] max-w-6xl h-[88vh] flex flex-col overflow-hidden p-5 gap-4"
+        ),
     ):
-        with ui.row().classes("w-full items-center justify-between shrink-0"):
-            ui.button(
-                "Téléchargement automatique",
-                icon="download",
-                on_click=lambda e: handle_automatic_grab(
-                    media_id=serie_id,  # type: ignore
-                    media_type="serie",
-                    season_number=season_number,
-                    btn=e.sender,  # type: ignore
-                    dialog=dialog,
-                ),
+        # Barre d'actions fixe
+        with ui.row().classes("w-full shrink-0 items-center justify-between gap-3"):
+            ui.label(header_title).classes("text-lg font-bold truncate")
+
+            auto_btn = (
+                ui.button("Téléchargement automatique", icon="download")
+                .props("unelevated")
+                .classes("bg-gray-700 text-white font-semibold px-4")
             )
+
+            async def _on_auto_grab(
+                e, s_id=serie_id, s_num=season_number, dlg=dialog
+            ) -> None:
+                await handle_automatic_grab(
+                    media_id=s_id,
+                    media_type="serie",
+                    season_number=s_num,
+                    btn=e.sender,
+                    dialog=dlg,
+                )
+
+            auto_btn.on_click(_on_auto_grab)
             ui.button(icon="close", on_click=dialog.close).props("flat round")
 
-        with ui.expansion("Détails", value=True).classes(
+        # Détails / releases
+        with ui.expansion("Détails des torrents", value=False).classes(
             "w-full flex-1 min-h-0 flex flex-col"
         ):
-            # En-tête aligné sur la même grille que les cartes
+            # En-tête aligné sur la grille des cartes
             with ui.row().classes(
-                "w-full grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
-                "items-center gap-3 px-4 py-2 font-semibold text-sm opacity-75"
+                "w-full shrink-0 grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
+                "items-center gap-3 px-4 py-2 font-semibold text-xs uppercase tracking-wider text-gray-500"
             ):
                 ui.label("Torrent").classes("min-w-0")
                 ui.label("Qualité").classes("whitespace-nowrap")
@@ -117,34 +142,49 @@ async def open_dialog_season(
             ):
                 for r in releases:
                     title = r.get("title") or "Sans titre"
-                    quality = (
-                        (r.get("quality") or {})
-                        .get("quality", {})
-                        .get("name", "Inconnue")
-                    )
+                    quality = _extract_quality_name(r)
                     size = format_size_gib(r.get("size", 0))
                     seeders = r.get("seeders", 0)
+                    seeders_cls = (
+                        "text-emerald-600 font-semibold"
+                        if seeders and seeders > 0
+                        else "text-gray-400"
+                    )
 
-                    with ui.card().classes(
-                        "w-full grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
-                        "items-center gap-3 px-4 py-3 shrink-0"
+                    with (
+                        ui.card()
+                        .props("flat")
+                        .classes(
+                            "w-full shrink-0 grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
+                            "items-center gap-3 px-4 py-3 border border-gray-500 shadow-none"
+                        )
                     ):
                         ui.label(title).classes("min-w-0 truncate").tooltip(title)
-                        ui.label(quality).classes("whitespace-nowrap text-sm")
-                        ui.label(size).classes("whitespace-nowrap text-sm")
-                        ui.label(str(seeders)).classes(
-                            "whitespace-nowrap text-sm text-right"
+                        ui.badge(quality, color="grey-7").props("outline").classes(
+                            "w-fit"
                         )
-                        ui.button(
-                            icon="download",
-                            on_click=lambda e, rel=r: handle_grab(
+                        ui.label(size).classes(
+                            "whitespace-nowrap text-sm text-gray-700"
+                        )
+                        ui.label(str(seeders)).classes(
+                            f"whitespace-nowrap text-sm text-right {seeders_cls}"
+                        )
+
+                        grab_btn = ui.button(icon="download").props("flat dense round")
+
+                        async def _on_grab(
+                            e, rel=r, b=grab_btn, s_id=serie_id, s_num=season_number
+                        ) -> None:
+                            await handle_grab(
                                 release=rel,
                                 media_type="serie",
-                                serie_id=serie_id,
-                                season_number=season_number,
-                                btn=e.sender,  # type: ignore
-                            ),
-                        ).props("flat dense round")
+                                serie_id=s_id,
+                                season_number=s_num,
+                                btn=b,
+                            )
+
+                        grab_btn.on_click(_on_grab)
+
     parent_dialog.close()
     dialog.open()
 
@@ -152,78 +192,148 @@ async def open_dialog_season(
 async def open_dialog_serie(media: int) -> None:
     serie_id = await lookup_sonarr_serie(media=media)
     if not serie_id:
-        ui.notify("Erreur lors de la récupération des informations")
+        ui.notify("Erreur lors de la récupération des informations", type="negative")
         return
     res = await lookup_sonarr_seasons(serie_id=serie_id)
     if not res:
-        ui.notify("Erreur lors de la récupération des informations")
+        ui.notify("Erreur lors de la récupération des informations", type="negative")
         return
     downloaded_seasons, season_count = res
 
-    with (  # noqa: SIM117
+    with (
         ui.dialog() as dialog,
-        ui.card().classes("w-[95vw] max-w-6xl h-[88vh] flex flex-col p-4 gap-3"),
+        ui.card().classes(
+            "w-[95vw] max-w-6xl h-[88vh] flex flex-col overflow-hidden p-6 gap-4"
+        ),
     ):
-        with ui.column():
-            for i in range(1, season_count + 1):
-                btn = ui.button(f"Saison {i}")
-                if i in downloaded_seasons:
-                    btn.disable()
-                else:
+        # En-tête fixe
+        with ui.row().classes(
+            "w-full shrink-0 items-center justify-between border-b pb-3"
+        ):
+            with ui.column().classes("gap-0.5"):
+                ui.label("Sélection de la saison").classes("text-xl font-bold")
+                ui.label(
+                    f"{len(downloaded_seasons)} / {season_count} saison(s) disponible(s)"
+                ).classes("text-xs text-gray-500")
+            ui.button(icon="close", on_click=dialog.close).props("flat round")
 
-                    async def _on_click(
-                        _, s_id=serie_id, season_num=i, dlg=dialog
-                    ) -> None:
-                        await open_dialog_season(
-                            serie_id=s_id,
-                            season_number=season_num,
-                            parent_dialog=dlg,
+        # Zone scrollable dédiée (fonctionne même avec 20+ saisons)
+        with ui.column().classes(  # noqa: SIM117
+            "w-full flex-1 min-h-0 overflow-y-auto pr-2"
+        ):
+            with ui.grid().classes(
+                "w-full grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3"
+            ):
+                for i in range(1, season_count + 1):
+                    is_downloaded = i in downloaded_seasons
+
+                    card_classes = (
+                        "w-full p-4 flex-row items-center justify-between border "
+                        + (
+                            "bg-emerald-50/70 border-emerald-300"
+                            if is_downloaded
+                            else "bg-white border-gray-200 hover:border-gray-300"
                         )
+                    )
 
-                    btn.on_click(_on_click)
+                    with ui.card().classes(card_classes):
+                        with ui.column().classes("gap-1 min-w-0"):
+                            ui.label(f"Saison {i}").classes(
+                                "text-base font-bold text-gray-900"
+                            )
+                            if is_downloaded:
+                                ui.badge("Disponible", color="positive").props(
+                                    "outline"
+                                )
+                            else:
+                                ui.label("À télécharger").classes(
+                                    "text-xs text-gray-500"
+                                )
+
+                        if is_downloaded:
+                            ui.button(icon="check_circle").props(
+                                "flat round color=positive"
+                            ).disable()
+                        else:
+                            btn = (
+                                ui.button("Choisir", icon="download")
+                                .props("size=sm unelevated")
+                                .classes("bg-gray-700 text-white font-semibold px-3")
+                            )
+
+                            async def _on_click(
+                                _, s_id=serie_id, season_num=i, dlg=dialog
+                            ) -> None:
+                                await open_dialog_season(
+                                    serie_id=s_id,
+                                    season_number=season_num,
+                                    parent_dialog=dlg,
+                                )
+
+                            btn.on_click(_on_click)
+
     dialog.open()
 
 
-async def open_dialog_movie(media) -> None:
-    movie_id = await lookup_radarr_movie(media=media)
-    match movie_id:
-        case None:
-            ui.notify("Erreur lors de la récupération des informations")
-            return
-        case -5:
-            ui.notify("Le film est déjà téléchargé et disponible")
-            return
-        case _:
-            ui.notify("Recherche du film...")
+def _extract_quality_name(release: dict) -> str:
+    quality_block = release.get("quality") or {}
+    quality_info = quality_block.get("quality") or {}
+    return quality_info.get("name") or "Inconnue"
 
-    releases = await search_releases_radarr(movie_id=movie_id)  # type: ignore
-    if not releases:
-        ui.notify("Pas de fichiers trouvés pour le moment")
+
+async def open_dialog_movie(media: dict) -> None:
+    movie_id = await lookup_radarr_movie(media=media)
+    if movie_id is None:
+        ui.notify("Erreur lors de la récupération des informations", type="negative")
         return
+    if movie_id == -5:
+        ui.notify("Le film est déjà téléchargé et disponible", type="positive")
+        return
+
+    ui.notify("Recherche du film...", type="info")
+    releases = await search_releases_radarr(movie_id=movie_id)
+    if not releases:
+        ui.notify("Pas de fichiers trouvés pour le moment", type="warning")
+        return
+
+    title_media = media.get("title") or "Film"
+
     with (
         ui.dialog() as dialog,
-        ui.card().classes("w-[95vw] max-w-6xl h-[88vh] flex flex-col p-4 gap-3"),
+        ui.card().classes(
+            "w-[95vw] max-w-6xl h-[88vh] flex flex-col overflow-hidden p-5 gap-4"
+        ),
     ):
-        with ui.row().classes("w-full items-center justify-between shrink-0"):
-            ui.button(
-                "Téléchargement automatique",
-                icon="download",
-                on_click=lambda e: handle_automatic_grab(
-                    media_id=movie_id,  # type: ignore
-                    media_type="movie",
-                    btn=e.sender,  # type: ignore
-                    dialog=dialog,
-                ),
+        # Barre d'actions fixe
+        with ui.row().classes("w-full shrink-0 items-center justify-between"):
+            # with ui.column().classes("gap-0.5 min-w-0"):
+            ui.label(title_media).classes("text-lg font-bold truncate")
+
+            auto_btn = (
+                ui.button("Téléchargement automatique", icon="download")
+                .props("unelevated")
+                .classes("bg-gray-700 text-white font-semibold px-4")
             )
+
+            async def _on_auto_grab(e, m_id=movie_id, dlg=dialog) -> None:
+                await handle_automatic_grab(
+                    media_id=m_id,
+                    media_type="movie",
+                    btn=e.sender,
+                    dialog=dlg,
+                )
+
+            auto_btn.on_click(_on_auto_grab)
             ui.button(icon="close", on_click=dialog.close).props("flat round")
 
-        with ui.expansion("Détails", value=True).classes(
+        # Détails / releases
+        with ui.expansion("Détails des torrents", value=False).classes(
             "w-full flex-1 min-h-0 flex flex-col"
         ):
-            # En-tête aligné sur la même grille que les cartes
+            # En-tête aligné sur la grille des cartes
             with ui.row().classes(
-                "w-full grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
-                "items-center gap-3 px-4 py-2 font-semibold text-sm opacity-75"
+                "w-full shrink-0 grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
+                "items-center gap-3 px-4 py-2 font-semibold text-xs uppercase tracking-wider text-gray-500"
             ):
                 ui.label("Torrent").classes("min-w-0")
                 ui.label("Qualité").classes("whitespace-nowrap")
@@ -237,32 +347,41 @@ async def open_dialog_movie(media) -> None:
             ):
                 for r in releases:
                     title = r.get("title") or "Sans titre"
-                    quality = (
-                        (r.get("quality") or {})
-                        .get("quality", {})
-                        .get("name", "Inconnue")
-                    )
+                    quality = _extract_quality_name(r)
                     size = format_size_gib(r.get("size", 0))
                     seeders = r.get("seeders", 0)
+                    seeders_cls = (
+                        "text-emerald-600 font-semibold"
+                        if seeders and seeders > 0
+                        else "text-gray-400"
+                    )
 
                     with ui.card().classes(
-                        "w-full grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
-                        "items-center gap-3 px-4 py-3 shrink-0"
+                        "w-full shrink-0 grid grid-cols-[minmax(0,1fr)_8rem_6rem_5rem_3.5rem] "
+                        "items-center gap-3 px-4 py-3 border border-gray-500 shadow-none"
                     ):
                         ui.label(title).classes("min-w-0 truncate").tooltip(title)
-                        ui.label(quality).classes("whitespace-nowrap text-sm")
-                        ui.label(size).classes("whitespace-nowrap text-sm")
-                        ui.label(str(seeders)).classes(
-                            "whitespace-nowrap text-sm text-right"
+                        ui.badge(quality, color="grey-7").props("outline").classes(
+                            "w-fit"
                         )
-                        ui.button(
-                            icon="download",
-                            on_click=lambda e, rel=r: handle_grab(
+                        ui.label(size).classes(
+                            "whitespace-nowrap text-sm text-gray-700"
+                        )
+                        ui.label(str(seeders)).classes(
+                            f"whitespace-nowrap text-sm text-right {seeders_cls}"
+                        )
+
+                        grab_btn = ui.button(icon="download").props("flat dense round")
+
+                        async def _on_grab(e, rel=r, b=grab_btn) -> None:
+                            await handle_grab(
                                 release=rel,
                                 media_type="movie",
-                                btn=e.sender,  # type: ignore
-                            ),
-                        ).props("flat dense round")
+                                btn=b,
+                            )
+
+                        grab_btn.on_click(_on_grab)
+
     dialog.open()
 
 
