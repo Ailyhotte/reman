@@ -1,8 +1,6 @@
-import asyncio
-
 from nicegui import app, ui
 
-from api_client import ApiError, fetch_tmdb_details, fetch_tmdb_results
+from api_client import ApiError, fetch_tmdb_results
 from layout import base_layout
 from radarr import (
     auto_download_movie_radarr,
@@ -220,10 +218,10 @@ def search_page() -> None:
         async def open_dialog_season(
             serie_id: int, season_number: int, parent_dialog: ui.dialog
         ) -> None:
-            parent_dialog.close()
             releases = await search_releases_season_sonarr(serie_id=serie_id, season_number=season_number)  # type: ignore
             if not releases:
                 ui.notify("Pas de fichiers trouvés pour le moment")
+                parent_dialog.close()
                 return
             with (
                 ui.dialog() as dialog,
@@ -295,6 +293,7 @@ def search_page() -> None:
                                         btn=e.sender,  # type: ignore
                                     ),
                                 ).props("flat dense round")
+            parent_dialog.close()
             dialog.open()
 
         @ui.refreshable
@@ -315,8 +314,6 @@ def search_page() -> None:
                     elif media_type == "tv":
                         display_title = media.get("name")
                         release_date = media.get("first_air_date", "Inconnue")
-                        details = await fetch_tmdb_details(media_type, media)
-                        season_count = details.get("number_of_seasons", 0)
                         badge_label, badge_color = "SÉRIE", "bg-purple-500"
                     else:
                         continue

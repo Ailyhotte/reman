@@ -47,31 +47,11 @@ async def fetch_tmdb_results(query: str) -> list:
                 ]
                 return filtered_results
             else:
-                print(f"TMDB Error: {response.status_code}")
+                print(f"TMDB Error (results): {response.status_code}")
                 return []
         except httpx.RequestError as exc:
             print(f"TMDB Network Error: {exc}")
             return []
-
-
-async def fetch_tmdb_details(media_type: str, media_id: int) -> dict:
-    url = f"https://api.themoviedb.org/3/{media_type}/{media_id}"
-    params = {
-        "api_key": TMDB_API_KEY,
-        "language": "fr-FR",
-    }
-
-    async with httpx.AsyncClient() as client:
-        try:
-            response = await client.get(url, params=params, timeout=5.0)
-            if response.status_code == 200:
-                return response.json()
-            else:
-                print(f"TMDB Error: {response.status_code}")
-                return {}
-        except httpx.RequestError as exc:
-            print(f"TMDB Network Error: {exc}")
-            return {}
 
 
 async def get_radarr_movie_lookup(tmdb_id: int) -> list:
