@@ -1,10 +1,10 @@
 from api_client import (
     ApiError,
-    post_sonarr_series,
     get_sonarr_episode_ids,
+    get_sonarr_releases,
     get_sonarr_series_by_id,
     post_sonarr_release,
-    get_sonarr_releases,
+    post_sonarr_series,
     sonarr_lookup,
 )
 

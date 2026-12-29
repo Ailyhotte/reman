@@ -1,8 +1,8 @@
 # main.py
-from nicegui import app, ui
-from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi import Request
 from fastapi.responses import RedirectResponse
+from nicegui import app, ui
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from pages.login import login_page
 from pages.search import search_page

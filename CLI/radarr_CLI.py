@@ -1,9 +1,9 @@
 from api_client import (
     ApiError,
+    get_radarr_movie_lookup,
+    get_radarr_releases,
     post_radarr_movie,
     post_radarr_release,
-    get_radarr_releases,
-    get_radarr_movie_lookup,
 )
 
 
