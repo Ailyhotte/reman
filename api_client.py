@@ -1,20 +1,28 @@
 import asyncio
+import os
+from pathlib import Path
 
 import httpx
+from dotenv import load_dotenv
 
-TMDB_API_KEY = "c9d6bde1ee2774413d1779d0b9fc9ed1"
-RADARR_URL = "https://radarr.legrobato.site"
-RADARR_API_KEY = "3cc425e6e967491ea51e99d7fddfaf55"
-ROOT_FOLDER_MOVIES = "/data/media/movies"
-SONARR_URL = "https://sonarr.legrobato.site"
-SONARR_API_KEY = "8f6496b40e464dacb9ff9b210a7231ce"
-ROOT_FOLDER_SERIES = "/data/media/tv_shows"
+load_dotenv(Path(__file__).resolve().parent / ".env")
+
+TMDB_API_KEY = os.environ["TMDB_API_KEY"]
+
+RADARR_URL = os.environ["RADARR_URL"].rstrip("/")
+RADARR_API_KEY = os.environ["RADARR_API_KEY"]
+ROOT_FOLDER_MOVIES = os.environ["ROOT_FOLDER_MOVIES"]
+
+SONARR_URL = os.environ["SONARR_URL"].rstrip("/")
+SONARR_API_KEY = os.environ["SONARR_API_KEY"]
+ROOT_FOLDER_SERIES = os.environ["ROOT_FOLDER_SERIES"]
+
+QBIT_URL = os.environ["QBIT_URL"].rstrip("/")
+QBIT_USERNAME = os.environ["QBIT_USERNAME"]
+QBIT_PASSWORD = os.environ["QBIT_PASSWORD"]
 
 RADARR_HEADERS = {"X-Api-Key": RADARR_API_KEY, "Content-Type": "application/json"}
-
 SONARR_HEADERS = {"X-Api-Key": SONARR_API_KEY, "Content-Type": "application/json"}
-
-RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
 
 class ApiError(Exception):
@@ -369,3 +377,8 @@ async def put_sonarr_series(
         ) from exc
     except httpx.RequestError as exc:
         raise ApiError("Unable to contact Sonarr.") from exc
+
+
+async def get_qbit_info(payload: dict, timeout: float = 10.0) -> dict:
+
+    return {}

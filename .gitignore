@@ -3,3 +3,5 @@ pages/__pycache__/
 .nicegui/
 .venv/
 venv/
+.env
+.python-version
