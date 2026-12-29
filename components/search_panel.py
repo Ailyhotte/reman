@@ -385,103 +385,91 @@ async def open_dialog_movie(media: dict) -> None:
     dialog.open()
 
 
-def search_page() -> None:
-    @ui.page("/")
-    async def search() -> None:
-        if "search_results" not in app.storage.user:
-            app.storage.user["search_results"] = []
+async def render_search_panel() -> None:
+    if "search_results" not in app.storage.user:
+        app.storage.user["search_results"] = []
 
-        async def handle_search() -> None:
-            search_query = (search_bar.value or "").strip()
-            if not search_query:
-                ui.notify("Veuillez entrer un titre à rechercher", color="negative")
-                return
-            app.storage.user["search_results"] = await fetch_tmdb_results(search_query)
-            display_results.refresh()
+    async def handle_search() -> None:
+        search_query = (search_bar.value or "").strip()
+        if not search_query:
+            ui.notify("Veuillez entrer un titre à rechercher", color="negative")
+            return
+        app.storage.user["search_results"] = await fetch_tmdb_results(search_query)
+        display_results.refresh()
+
+    @ui.refreshable
+    async def display_results() -> None:
+        handlers = {
+            "tv": open_dialog_serie,
+            "movie": open_dialog_movie,
+        }
+        search_results = app.storage.user["search_results"]
+        if not search_results:
+            ui.label("Aucun résultat pour cette recherche")
             return
 
-        @ui.refreshable
-        async def display_results() -> None:
-            handlers = {
-                "tv": open_dialog_serie,
-                "movie": open_dialog_movie,
-            }
-            search_results = app.storage.user["search_results"]
-            if not search_results:
-                ui.label("Aucun résultat pour cette recherche")
-                return
+        with ui.column().classes("w-full max-w-3xl mx-auto items-center"):
+            for media in search_results[:10]:
+                media_type = media.get("media_type")
 
-            with ui.column().classes("w-full max-w-3xl mx-auto items-center"):
-                for media in search_results[:10]:
-                    media_type = media.get("media_type")
+                if media_type == "movie":
+                    display_title = media.get("title")
+                    release_date = media.get("release_date", "Inconnue")
+                    badge_label, badge_color = "FILM", "bg-red-500"
+                elif media_type == "tv":
+                    display_title = media.get("name")
+                    release_date = media.get("first_air_date", "Inconnue")
+                    badge_label, badge_color = "SÉRIE", "bg-purple-500"
+                else:
+                    continue
 
-                    if media_type == "movie":
-                        display_title = media.get("title")
-                        release_date = media.get("release_date", "Inconnue")
-                        badge_label, badge_color = "FILM", "bg-red-500"
-                    elif media_type == "tv":
-                        display_title = media.get("name")
-                        release_date = media.get("first_air_date", "Inconnue")
-                        badge_label, badge_color = "SÉRIE", "bg-purple-500"
-                    else:
-                        continue
+                with ui.card().classes(
+                    "w-full items-center flex-row justify-between relative p-4"
+                ):
+                    ui.label(badge_label).classes(
+                        f"absolute top-1 right-1 {badge_color} text-white text-xs font-bold rounded font-black tracking-wider uppercase px-2 py-1"
+                    )
 
-                    # cards with poster, title, release date, overview and buttons
-                    with ui.card().classes(
-                        "w-full items-center flex-row justify-between relative p-4"
+                    with ui.row().classes("flex-1 items-center gap-4 min-w-0"):
+                        if media.get("poster_path"):
+                            poster_url = (
+                                f"https://image.tmdb.org/t/p/w92{media['poster_path']}"
+                            )
+                            ui.image(poster_url).classes(
+                                "w-20 rounded shadow-sm flex-shrink-0"
+                            )
+                        else:
+                            ui.icon(
+                                "movie" if media_type == "movie" else "tv",
+                                size="80px",
+                            ).classes("text-gray-300 flex-shrink-0")
+
+                        with ui.column().classes("flex-1 min-w-0 gap-1"):
+                            ui.label(display_title).classes(
+                                "text-lg font-bold truncate w-full"
+                            )
+                            ui.label(f"Sortie : {release_date}").classes(
+                                "text-gray-500 text-xs"
+                            )
+                            ui.label(
+                                media.get("overview", "Pas de résumé disponible.")
+                            ).classes("text-sm text-gray-600 line-clamp-2")
+
+                    with ui.column().classes(
+                        "justify-center items-center flex-shrink-0 pl-4 gap-2"
                     ):
-                        # label film or série
-                        ui.label(badge_label).classes(
-                            f"absolute top-1 right-1 {badge_color} text-white text-xs font-bold rounded font-black tracking-wider uppercase px-2 py-1"
-                        )
+                        handler = handlers.get(media_type)
+                        if handler is not None:
+                            ui.button("Télécharger", icon="download").props(
+                                "size=md"
+                            ).classes("bg-gray-500 text-white font-semibold px-4").on(
+                                "click", lambda _, m=media, fn=handler: fn(m)
+                            )
 
-                        # poster image
-                        with ui.row().classes("flex-1 items-center gap-4 min-w-0"):
-                            if media.get("poster_path"):
-                                poster_url = f"https://image.tmdb.org/t/p/w92{media['poster_path']}"
-                                ui.image(poster_url).classes(
-                                    "w-20 rounded shadow-sm flex-shrink-0"
-                                )
-                            else:
-                                ui.icon(
-                                    "movie" if media_type == "movie" else "tv",
-                                    size="80px",
-                                ).classes("text-gray-300 flex-shrink-0")
+    with ui.column().classes("w-full gap-3"):
+        with ui.row().classes("w-full max-w-3xl mx-auto items-center"):
+            search_bar = ui.input().classes("flex-1")
+            search_bar.on("keydown.enter", handle_search)
+            ui.button(icon="search", on_click=handle_search).classes("align-vertical")
 
-                            with ui.column().classes("flex-1 min-w-0 gap-1"):
-                                # title
-                                ui.label(display_title).classes(
-                                    "text-lg font-bold truncate w-full"
-                                )
-                                # release date
-                                ui.label(f"Sortie : {release_date}").classes(
-                                    "text-gray-500 text-xs"
-                                )
-                                # overview
-                                ui.label(
-                                    media.get("overview", "Pas de résumé disponible.")
-                                ).classes("text-sm text-gray-600 line-clamp-2")
-
-                        # column for the buttons
-                        with ui.column().classes(
-                            "justify-center items-center flex-shrink-0 pl-4 gap-2"
-                        ):
-                            handler = handlers.get(media_type)
-                            if handler is not None:
-                                ui.button("Télécharger", icon="download").props(
-                                    "size=md"
-                                ).classes(
-                                    "bg-gray-500 text-white font-semibold px-4"
-                                ).on(
-                                    "click", lambda _, m=media, fn=handler: fn(m)
-                                )
-
-        with base_layout(title="ReMan - Recherche"):
-            with ui.row().classes("w-full max-w-3xl mx-auto items-center"):
-                search_bar = ui.input().classes("flex-1")
-                search_bar.on("keydown.enter", handle_search)
-                ui.button(icon="search", on_click=handle_search).classes(
-                    "align-vertical"
-                )
-
-            await display_results()
+        await display_results()

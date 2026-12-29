@@ -1,28 +1,23 @@
 import asyncio
-import os
-from pathlib import Path
 
 import httpx
-from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+from config import (
+    QBIT_PASSWORD,
+    QBIT_URL,
+    QBIT_USERNAME,
+    RADARR_HEADERS,
+    RADARR_URL,
+    RETRYABLE_STATUS_CODES,
+    ROOT_FOLDER_MOVIES,
+    ROOT_FOLDER_SERIES,
+    SONARR_HEADERS,
+    SONARR_URL,
+    TMDB_API_KEY,
+)
 
-TMDB_API_KEY = os.environ["TMDB_API_KEY"]
-
-RADARR_URL = os.environ["RADARR_URL"].rstrip("/")
-RADARR_API_KEY = os.environ["RADARR_API_KEY"]
-ROOT_FOLDER_MOVIES = os.environ["ROOT_FOLDER_MOVIES"]
-
-SONARR_URL = os.environ["SONARR_URL"].rstrip("/")
-SONARR_API_KEY = os.environ["SONARR_API_KEY"]
-ROOT_FOLDER_SERIES = os.environ["ROOT_FOLDER_SERIES"]
-
-QBIT_URL = os.environ["QBIT_URL"].rstrip("/")
-QBIT_USERNAME = os.environ["QBIT_USERNAME"]
-QBIT_PASSWORD = os.environ["QBIT_PASSWORD"]
-
-RADARR_HEADERS = {"X-Api-Key": RADARR_API_KEY, "Content-Type": "application/json"}
-SONARR_HEADERS = {"X-Api-Key": SONARR_API_KEY, "Content-Type": "application/json"}
+_qbit_client: httpx.AsyncClient | None = None
+_qbit_auth_lock = asyncio.Lock()
 
 
 class ApiError(Exception):
@@ -379,6 +374,91 @@ async def put_sonarr_series(
         raise ApiError("Unable to contact Sonarr.") from exc
 
 
-async def get_qbit_info(payload: dict, timeout: float = 10.0) -> dict:
+def _get_qbit_client(timeout: float = 10.0) -> httpx.AsyncClient:
+    global _qbit_client
+    if _qbit_client is None or _qbit_client.is_closed:
+        _qbit_client = httpx.AsyncClient(
+            base_url=QBIT_URL,
+            timeout=timeout,
+            follow_redirects=False,
+        )
+    return _qbit_client
 
-    return {}
+
+async def post_qbit_login(
+    username: str = QBIT_USERNAME,
+    password: str = QBIT_PASSWORD,
+    timeout: float = 10.0,
+) -> str:
+    if not username or not password:
+        raise ApiError(
+            "Missing qBittorrent credentials (QBIT_USERNAME / QBIT_PASSWORD)."
+        )
+
+    client = _get_qbit_client(timeout=timeout)
+    try:
+        response = await client.post(
+            "/api/v2/auth/login",
+            data={"username": username, "password": password},
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        response.raise_for_status()
+    except httpx.TimeoutException as exc:
+        raise ApiError("Timeout while logging in to qBittorrent.") from exc
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        raise ApiError(
+            f"qBittorrent login refused (HTTP {code}) : {exc.response.text.strip()}",
+            status_code=code,
+        ) from exc
+    except httpx.RequestError as exc:
+        raise ApiError("Unable to contact qBittorrent for login.") from exc
+
+    body = response.text.strip()
+    if body != "Ok.":
+        raise ApiError(
+            f"qBittorrent authentication failed: {body or 'invalid credentials'}",
+            status_code=401,
+        )
+    return body
+
+
+async def get_qbit_torrents_info(
+    *,
+    filter_state: str = "downloading",
+    category: str | None = None,
+    timeout: float = 10.0,
+) -> list[dict]:
+    params: dict[str, str] = {"filter": filter_state}
+    if category:
+        params["category"] = category
+
+    client = _get_qbit_client(timeout=timeout)
+
+    async def _request() -> httpx.Response:
+        return await client.get("/api/v2/torrents/info", params=params)
+
+    try:
+        response = await _request()
+
+        # Session absente ou expirée : un seul re-login verrouillé puis retry
+        if response.status_code in (401, 403):
+            async with _qbit_auth_lock:
+                await post_qbit_login(timeout=timeout)
+            response = await _request()
+
+        response.raise_for_status()
+        data = response.json()
+        return data if isinstance(data, list) else []
+    except ApiError:
+        raise
+    except httpx.TimeoutException as exc:
+        raise ApiError("Timeout while fetching qBittorrent torrents.") from exc
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        raise ApiError(
+            f"qBittorrent error (HTTP {code}) : {exc.response.text.strip()}",
+            status_code=code,
+        ) from exc
+    except httpx.RequestError as exc:
+        raise ApiError("Unable to contact qBittorrent.") from exc

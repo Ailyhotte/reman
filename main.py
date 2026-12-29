@@ -4,11 +4,12 @@ from fastapi.responses import RedirectResponse
 from nicegui import app, ui
 from starlette.middleware.base import BaseHTTPMiddleware
 
+import config  # noqa: F401 # load .env and validate the variables on launch
+from pages.home import home_page
 from pages.login import login_page
-from pages.search import search_page
 
 login_page()
-search_page()
+home_page()
 
 unrestricted_page_routes = {"/favicon.ico", "/login"}
 
